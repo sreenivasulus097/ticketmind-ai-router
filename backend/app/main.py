@@ -1,4 +1,5 @@
 import logging
+import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,6 +10,7 @@ from backend.config.settings import settings
 from backend.db.session import engine
 from backend.db.base import Base
 from backend.api.v1 import tickets, reviews, dashboard, health
+from backend.worker.processor import run_processor
 
 logging.basicConfig(
     level=logging.INFO,
@@ -16,14 +18,25 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+processor_task = None
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Application starting up")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+
+    # Start background processor
+    global processor_task
+    processor_task = asyncio.create_task(run_processor())
+    logger.info("Background ticket processor started")
+
     yield
+
     logger.info("Application shutting down")
+    if processor_task:
+        processor_task.cancel()
     await engine.dispose()
 
 
