@@ -1,11 +1,11 @@
 import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import UUID
-from backend.db.base import Ticket, TicketPrediction, RoutingDecision, HumanReview
-from backend.db.repositories.ticket_repository import TicketRepository
-from backend.models.enums import TicketStatus
-from backend.schemas.ticket import TicketPayload
-from backend.providers.ticketing.base import BaseTicketingProvider
+from db.base import Ticket, TicketPrediction, RoutingDecision, HumanReview
+from db.repositories.ticket_repository import TicketRepository
+from models.enums import TicketStatus
+from schemas.ticket import TicketPayload
+from providers.ticketing.base import BaseTicketingProvider
 
 logger = logging.getLogger(__name__)
 

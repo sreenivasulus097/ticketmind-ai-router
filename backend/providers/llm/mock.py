@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 import random
-from backend.providers.llm.base import BaseLLMProvider, LLMResponse
+from providers.llm.base import BaseLLMProvider, LLMResponse
 
 logger = logging.getLogger(__name__)
 

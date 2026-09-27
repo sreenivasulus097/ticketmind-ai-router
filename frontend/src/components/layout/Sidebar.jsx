@@ -12,12 +12,16 @@ export function Sidebar() {
     const fetchPendingReviews = async () => {
       try {
         const response = await api.get('/dashboard/overview')
-        setPendingReviewCount(response.data.human_review_pending || 0)
+        const count = response.data.human_review_pending || 0
+        setPendingReviewCount(count)
       } catch (error) {
         console.error('Failed to fetch pending reviews count:', error)
       }
     }
     fetchPendingReviews()
+    // Refresh every 30 seconds to keep count updated
+    const interval = setInterval(fetchPendingReviews, 30000)
+    return () => clearInterval(interval)
   }, [])
 
   const navItems = [

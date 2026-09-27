@@ -6,11 +6,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from datetime import datetime
 import uuid
-from backend.config.settings import settings
-from backend.db.session import engine
-from backend.db.base import Base
-from backend.api.v1 import tickets, reviews, dashboard, health
-from backend.worker.processor import run_processor
+from config.settings import settings
+from db.session import engine
+from db.base import Base
+from api.v1 import tickets, reviews, dashboard, health
+from worker.processor import run_processor
 
 logging.basicConfig(
     level=logging.INFO,

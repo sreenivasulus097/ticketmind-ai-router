@@ -1,8 +1,8 @@
 import json
 import logging
-from backend.agents.state import AgentState
-from backend.providers.llm.base import BaseLLMProvider
-from backend.db.repositories.rule_repository import RuleRepository
+from agents.state import AgentState
+from providers.llm.base import BaseLLMProvider
+from db.repositories.rule_repository import RuleRepository
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)

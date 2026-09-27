@@ -4,15 +4,16 @@ import { reviewService } from '../services/reviewService'
 import { LoadingSpinner } from '../components/common/LoadingSpinner'
 import { Badge } from '../components/common/Badge'
 import { ConfidenceMeter } from '../components/common/ConfidenceMeter'
-import { REVIEW_STATUSES } from '../utils/constants'
+
+const REVIEW_STATUSES = ['pending', 'approved', 'modified', 'rejected']
 
 export function HumanReview() {
   const [status, setStatus] = useState('pending')
   const [page, setPage] = useState(1)
-  const { data, isLoading, refetch } = useReviews(status, page)
-  const [modifyId, setModifyId] = useState(null)
+  const [modifyingId, setModifyingId] = useState(null)
   const [modifyTeam, setModifyTeam] = useState('')
 
+  const { data, isLoading, refetch } = useReviews(status, page)
   const reviews = data?.reviews || []
   const total = data?.total || 0
 
@@ -26,7 +27,8 @@ export function HumanReview() {
         await reviewService.rejectReview(reviewId, 'admin', 'Rejected')
       }
       refetch()
-      setModifyId(null)
+      setModifyingId(null)
+      setModifyTeam('')
     } catch (error) {
       console.error('Error:', error)
     }
@@ -35,98 +37,147 @@ export function HumanReview() {
   if (isLoading) return <LoadingSpinner message="Loading reviews..." />
 
   return (
-    <div>
-      <h2 style={{ marginBottom: '1.5rem' }}>Human Review Queue</h2>
+    <div className="page-content">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Human Review Queue</h1>
+          <p className="page-subtitle">Review and classify tickets that need human input</p>
+        </div>
+      </div>
 
-      {/* Tab Bar */}
-      <div style={{ display: 'flex', gap: '1rem', marginBottom: '1.5rem', borderBottom: '1px solid #e5e7eb' }}>
+      {/* Tabs */}
+      <div className="tabs">
         {REVIEW_STATUSES.map(s => (
           <button
             key={s}
+            className={`tab ${status === s ? 'active' : ''}`}
             onClick={() => { setStatus(s); setPage(1) }}
-            style={{
-              border: 'none',
-              padding: '0.75rem 1rem',
-              color: status === s ? '#3b82f6' : '#6b7280',
-              borderBottom: status === s ? '2px solid #3b82f6' : 'none',
-              backgroundColor: 'transparent',
-              cursor: 'pointer',
-              fontWeight: status === s ? '600' : '400'
-            }}
           >
-            {s.charAt(0).toUpperCase() + s.slice(1)} ({total})
+            {s.charAt(0).toUpperCase() + s.slice(1)}
+            {s === status && <span style={{ marginLeft: '6px' }}>({total})</span>}
           </button>
         ))}
       </div>
 
-      {/* Reviews List */}
+      {/* Review Cards */}
       {reviews.length > 0 ? (
-        <div style={{ display: 'grid', gap: '1rem' }}>
+        <div style={{ display: 'grid', gap: '16px' }}>
           {reviews.map(review => (
             <div key={review.id} className="card">
-              <div className="flex-between" style={{ marginBottom: '1rem' }}>
+              {/* Header */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px', paddingBottom: '16px', borderBottom: '1px solid var(--border)' }}>
                 <div>
-                  <h3 style={{ marginBottom: '0.5rem' }}>Ticket {review.ticket_id.substring(0, 8)}</h3>
-                  <p style={{ fontSize: '13px', color: '#6b7280' }}>{review.reason_for_review}</p>
+                  <h3 style={{ fontSize: '16px', fontWeight: '600', color: 'var(--text-primary)', marginBottom: '4px' }}>
+                    Ticket {review.ticket_id.substring(0, 8).toUpperCase()}
+                  </h3>
+                  <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                    Created {new Date(review.created_at).toLocaleDateString()}
+                  </p>
                 </div>
                 <Badge variant="status" value={review.status} />
               </div>
 
-              <div className="grid grid_2" style={{ marginBottom: '1rem', fontSize: '13px' }}>
-                <div>
-                  <strong>ML Topic:</strong> <Badge variant="topic" value={review.ml_topic} size="sm" />
-                </div>
-                <div>
-                  <strong>ML Urgency:</strong> <Badge variant="urgency" value={review.ml_urgency} size="sm" />
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '1rem' }}>
-                <div style={{ fontSize: '12px', color: '#6b7280', marginBottom: '0.5rem' }}>
-                  ML Confidence: {(review.ml_confidence * 100).toFixed(1)}%
-                </div>
-                <ConfidenceMeter value={review.ml_confidence} showLabel={false} size="sm" />
-              </div>
-
-              {status === 'pending' && (
-                <div className="flex" style={{ gap: '0.5rem' }}>
-                  <button onClick={() => handleAction(review.id, 'approve')}>
-                    Approve
-                  </button>
-                  <button onClick={() => setModifyId(review.id)} style={{ backgroundColor: '#f97316' }}>
-                    Modify
-                  </button>
-                  <button onClick={() => handleAction(review.id, 'reject')} style={{ backgroundColor: '#ef4444' }}>
-                    Reject
-                  </button>
-                </div>
-              )}
-
-              {modifyId === review.id && (
-                <div style={{ marginTop: '1rem', padding: '1rem', backgroundColor: '#f3f4f6', borderRadius: '0.375rem' }}>
-                  <input
-                    type="text"
-                    placeholder="Enter team name"
-                    value={modifyTeam}
-                    onChange={(e) => setModifyTeam(e.target.value)}
-                    style={{ width: '100%', marginBottom: '0.5rem' }}
-                  />
-                  <div className="flex" style={{ gap: '0.5rem' }}>
-                    <button onClick={() => handleAction(review.id, 'modify', modifyTeam)}>
-                      Confirm
-                    </button>
-                    <button onClick={() => setModifyId(null)} style={{ backgroundColor: '#6b7280' }}>
-                      Cancel
-                    </button>
+              {/* ML Prediction vs Recommendation */}
+              <div className="grid-2" style={{ marginBottom: '16px', gap: '16px' }}>
+                {/* ML Prediction */}
+                <div style={{ background: 'var(--bg-primary)', padding: '12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)' }}>
+                  <h4 style={{ fontSize: '12px', color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '8px' }}>
+                    🤖 ML Prediction
+                  </h4>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '2px' }}>Topic</div>
+                      <Badge variant="topic" value={review.ml_topic} size="sm" />
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '2px' }}>Urgency</div>
+                      <Badge variant="urgency" value={review.ml_urgency} size="sm" />
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '2px' }}>Confidence</div>
+                      <ConfidenceMeter value={review.ml_confidence} showLabel={true} size="sm" />
+                    </div>
                   </div>
                 </div>
+
+                {/* Review Reason */}
+                <div style={{ background: 'var(--warning-bg)', padding: '12px', borderRadius: 'var(--radius-md)', border: `1px solid var(--warning)` }}>
+                  <h4 style={{ fontSize: '12px', color: 'var(--warning)', textTransform: 'uppercase', marginBottom: '8px' }}>
+                    ⚠️ Why Review Needed
+                  </h4>
+                  <p style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '1.5' }}>
+                    {review.reason_for_review || 'No reason provided'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Action Buttons - Only for Pending */}
+              {status === 'pending' && (
+                <>
+                  {modifyingId === review.id ? (
+                    <div style={{ background: 'var(--bg-primary)', padding: '12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)', marginBottom: '12px' }}>
+                      <label style={{ fontSize: '12px', color: 'var(--text-muted)', display: 'block', marginBottom: '6px' }}>
+                        Assign Team
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Enter team name..."
+                        value={modifyTeam}
+                        onChange={(e) => setModifyTeam(e.target.value)}
+                        style={{ marginBottom: '8px' }}
+                      />
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <button
+                          className="btn btn-success"
+                          onClick={() => handleAction(review.id, 'modify', modifyTeam)}
+                        >
+                          ✓ Confirm
+                        </button>
+                        <button
+                          className="btn btn-ghost"
+                          onClick={() => {
+                            setModifyingId(null)
+                            setModifyTeam('')
+                          }}
+                        >
+                          ✕ Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <button
+                      className="btn btn-success"
+                      onClick={() => handleAction(review.id, 'approve')}
+                    >
+                      ✓ Approve
+                    </button>
+                    <button
+                      className="btn btn-warning"
+                      onClick={() => setModifyingId(review.id)}
+                    >
+                      ✎ Modify
+                    </button>
+                    <button
+                      className="btn btn-danger"
+                      onClick={() => handleAction(review.id, 'reject')}
+                    >
+                      ✕ Reject
+                    </button>
+                  </div>
+                </>
               )}
             </div>
           ))}
         </div>
       ) : (
-        <div className="card" style={{ textAlign: 'center', padding: '2rem' }}>
-          <p style={{ color: '#6b7280' }}>No reviews in this queue</p>
+        <div className="empty-state">
+          <div className="empty-state-icon">✓</div>
+          <div className="empty-state-title">No reviews in {status} queue</div>
+          <p style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
+            Great job! All tickets in this category have been processed.
+          </p>
         </div>
       )}
     </div>

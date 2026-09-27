@@ -1,36 +1,29 @@
-import { getConfidenceColor } from '../../utils/formatters'
+import { useEffect, useState } from 'react'
 
 export function ConfidenceMeter({ value, showLabel = true, size = 'md' }) {
-  const color = getConfidenceColor(value)
-  const colorMap = {
-    high: '#10b981',
-    medium: '#f59e0b',
-    low: '#ef4444'
-  }
+  const [displayValue, setDisplayValue] = useState(0)
 
-  const height = size === 'sm' ? '4px' : '8px'
-  const percentage = value * 100
+  useEffect(() => {
+    setDisplayValue(value * 100)
+  }, [value])
+
+  // Determine confidence level
+  let confidenceClass = 'low'
+  if (value >= 0.85) confidenceClass = 'high'
+  else if (value >= 0.60) confidenceClass = 'medium'
 
   return (
-    <div style={{ marginBottom: showLabel ? '0.5rem' : 0 }}>
-      <div style={{
-        width: '100%',
-        height,
-        backgroundColor: '#e5e7eb',
-        borderRadius: '9999px',
-        overflow: 'hidden'
-      }}>
-        <div style={{
-          width: `${percentage}%`,
-          height: '100%',
-          backgroundColor: colorMap[color],
-          transition: 'width 0.3s'
-        }} />
+    <div className="confidence-bar-wrap">
+      <div className="confidence-bar-track">
+        <div
+          className={`confidence-bar-fill ${confidenceClass}`}
+          style={{ width: `${displayValue}%` }}
+        />
       </div>
       {showLabel && (
-        <div style={{ fontSize: '12px', marginTop: '4px' }}>
-          {(percentage).toFixed(1)}%
-        </div>
+        <span className={`confidence-text ${confidenceClass}`}>
+          {displayValue.toFixed(0)}%
+        </span>
       )}
     </div>
   )

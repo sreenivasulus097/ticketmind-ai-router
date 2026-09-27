@@ -2,7 +2,7 @@ import asyncio
 import logging
 import time
 import random
-from backend.ml.base import BaseMLClassifier, MLPrediction
+from ml.base import BaseMLClassifier, MLPrediction
 
 logger = logging.getLogger(__name__)
 

@@ -1,25 +1,23 @@
-import { TOPIC_COLORS, URGENCY_COLORS, STATUS_COLORS } from '../../utils/constants'
+export function Badge({ variant = 'status', value, size = 'md' }) {
+  const getClassName = () => {
+    let baseClass = 'badge'
+    if (size === 'sm') baseClass += ' badge-sm'
 
-export function Badge({ variant = 'topic', value, size = 'md' }) {
-  const colorMap = {
-    topic: TOPIC_COLORS,
-    urgency: URGENCY_COLORS,
-    status: STATUS_COLORS
+    // Map variant to class prefix
+    if (variant === 'status') {
+      return `${baseClass} badge-${value?.toLowerCase()}`
+    } else if (variant === 'topic') {
+      return `${baseClass} badge-${value?.toLowerCase()}`
+    } else if (variant === 'urgency') {
+      return `${baseClass} badge-${value?.toLowerCase()}`
+    }
+
+    return baseClass
   }
 
-  const colors = colorMap[variant]
-  const bgColor = colors[value]
-  const sizeClass = size === 'sm' ? 'badge-sm' : 'badge'
-
   return (
-    <span
-      className={sizeClass}
-      style={{
-        backgroundColor: `${bgColor}20`,
-        color: bgColor,
-        borderRadius: '9999px'
-      }}
-    >
+    <span className={getClassName()}>
+      {variant !== 'status' ? null : <span className="badge-dot" />}
       {value}
     </span>
   )

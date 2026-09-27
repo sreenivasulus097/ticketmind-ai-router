@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from typing import Optional
-from backend.schemas.ticket import TicketPayload, TicketUpdateRequest
+from schemas.ticket import TicketPayload, TicketUpdateRequest
 
 
 class BaseTicketingProvider(ABC):

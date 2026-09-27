@@ -1,5 +1,5 @@
 from enum import Enum
-from backend.ml.base import MLPrediction
+from ml.base import MLPrediction
 
 
 class ConfidenceLevel(str, Enum):

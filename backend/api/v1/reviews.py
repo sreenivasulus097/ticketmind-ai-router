@@ -2,11 +2,11 @@ import logging
 from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
-from backend.db.session import get_db
-from backend.db.repositories.review_repository import ReviewRepository
-from backend.db.repositories.routing_repository import RoutingRepository
-from backend.db.repositories.ticket_repository import TicketRepository
-from backend.models.enums import ReviewStatus, TicketStatus
+from db.session import get_db
+from db.repositories.review_repository import ReviewRepository
+from db.repositories.routing_repository import RoutingRepository
+from db.repositories.ticket_repository import TicketRepository
+from models.enums import ReviewStatus, TicketStatus
 from uuid import UUID
 
 logger = logging.getLogger(__name__)

@@ -6,16 +6,32 @@ export function LoadingSpinner({ size = 'md', message = '' }) {
   }
 
   return (
-    <div style={{ textAlign: 'center', padding: '2rem' }}>
+    <div style={{
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: '48px 24px',
+      minHeight: '300px',
+      color: 'var(--text-secondary)'
+    }}>
       <div style={{
         ...sizeStyles[size],
-        border: '3px solid #e5e7eb',
-        borderTop: '3px solid #3b82f6',
+        border: '3px solid var(--border)',
+        borderTop: '3px solid var(--accent)',
         borderRadius: '50%',
         animation: 'spin 1s linear infinite',
-        margin: '0 auto'
+        marginBottom: message ? '16px' : '0'
       }} />
-      {message && <p style={{ marginTop: '1rem' }}>{message}</p>}
+      {message && (
+        <p style={{
+          marginTop: '16px',
+          fontSize: '14px',
+          color: 'var(--text-secondary)'
+        }}>
+          {message}
+        </p>
+      )}
     </div>
   )
 }

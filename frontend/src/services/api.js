@@ -14,7 +14,11 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    console.error('API Error:', error.response?.data || error.message)
+    if (error.response?.status >= 500) {
+      console.error('API Server Error:', error.response?.data || error.message)
+    } else if (error.code === 'ECONNABORTED') {
+      console.warn('API Request Timeout - Retrying...')
+    }
     return Promise.reject(error)
   }
 )

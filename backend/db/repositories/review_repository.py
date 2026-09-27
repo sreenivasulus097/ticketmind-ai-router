@@ -1,8 +1,9 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+from sqlalchemy import func
 from uuid import UUID
-from backend.db.base import HumanReview
-from backend.models.enums import ReviewStatus
+from db.base import HumanReview
+from models.enums import ReviewStatus
 
 
 class ReviewRepository:
@@ -48,9 +49,9 @@ class ReviewRepository:
         query = select(HumanReview).where(HumanReview.status == status)
 
         # Get total count
-        count_stmt = select(HumanReview).where(HumanReview.status == status)
+        count_stmt = select(func.count()).select_from(HumanReview).where(HumanReview.status == status)
         count_result = await self.db.execute(count_stmt)
-        total = len(count_result.all())
+        total = count_result.scalar() or 0
 
         query = query.offset(skip).limit(limit).order_by(HumanReview.created_at.desc())
         result = await self.db.execute(query)

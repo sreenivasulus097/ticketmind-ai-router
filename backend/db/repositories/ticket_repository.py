@@ -1,9 +1,10 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
+from sqlalchemy import func
 from uuid import UUID
-from backend.db.base import Ticket
-from backend.models.enums import TicketStatus
+from db.base import Ticket
+from models.enums import TicketStatus
 
 
 class TicketRepository:
@@ -38,7 +39,11 @@ class TicketRepository:
         return ticket
 
     async def get_by_id(self, ticket_id: UUID) -> Ticket | None:
-        stmt = select(Ticket).where(Ticket.id == ticket_id)
+        stmt = select(Ticket).where(Ticket.id == ticket_id).options(
+            selectinload(Ticket.predictions),
+            selectinload(Ticket.routing_decisions),
+            selectinload(Ticket.human_reviews)
+        )
         result = await self.db.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -53,16 +58,20 @@ class TicketRepository:
         skip: int = 0,
         limit: int = 10,
     ) -> tuple[list[Ticket], int]:
-        query = select(Ticket)
+        query = select(Ticket).options(
+            selectinload(Ticket.predictions),
+            selectinload(Ticket.routing_decisions),
+            selectinload(Ticket.human_reviews)
+        )
         if status:
             query = query.where(Ticket.status == status)
 
         # Get total count
-        count_stmt = select(Ticket)
+        count_stmt = select(func.count()).select_from(Ticket)
         if status:
             count_stmt = count_stmt.where(Ticket.status == status)
-        count_result = await self.db.execute(select(count_stmt))
-        total = len(count_result.all())
+        count_result = await self.db.execute(count_stmt)
+        total = count_result.scalar() or 0
 
         query = query.offset(skip).limit(limit)
         result = await self.db.execute(query)

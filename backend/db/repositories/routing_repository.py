@@ -1,7 +1,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from uuid import UUID
-from backend.db.base import RoutingDecision
+from db.base import RoutingDecision
 
 
 class RoutingRepository:

@@ -2,8 +2,8 @@ import logging
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from datetime import datetime
-from backend.db.session import get_db
-from backend.config.settings import settings
+from db.session import get_db
+from config.settings import settings
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/health", tags=["health"])

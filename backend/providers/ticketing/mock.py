@@ -1,7 +1,7 @@
 import logging
 from typing import Optional
-from backend.providers.ticketing.base import BaseTicketingProvider
-from backend.schemas.ticket import TicketPayload, TicketUpdateRequest
+from providers.ticketing.base import BaseTicketingProvider
+from schemas.ticket import TicketPayload, TicketUpdateRequest
 
 logger = logging.getLogger(__name__)
 
@@ -105,10 +105,17 @@ class MockTicketingProvider(BaseTicketingProvider):
         logger.info(f"Seeded {len(examples)} mock tickets")
 
     async def receive_ticket(self, raw_payload: dict) -> TicketPayload:
-        """Parse raw webhook payload into TicketPayload"""
-        logger.info(f"Mock provider received ticket: {raw_payload}")
+        """Parse real Zendesk webhook payload into TicketPayload"""
+        # Extract ticket ID from Zendesk payload (ticket_id field)
+        zendesk_id = raw_payload.get("ticket_id")
+        if not zendesk_id:
+            logger.warning(f"No ticket_id in payload: {raw_payload}")
+            return None
+
+        logger.info(f"Received ticket from Zendesk: {zendesk_id}")
+
         return TicketPayload(
-            zendesk_ticket_id=raw_payload.get("id", "MOCK-NEW"),
+            zendesk_ticket_id=str(zendesk_id),
             external_id=raw_payload.get("external_id"),
             subject=raw_payload.get("subject", "No Subject"),
             description=raw_payload.get("description", ""),
