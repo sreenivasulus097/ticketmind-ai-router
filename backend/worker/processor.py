@@ -133,19 +133,26 @@ class TicketProcessor:
                 # Save routing decision ID immediately
                 routing_decision_id = routing_decision.id
 
-                # Create human review record
-                await review_repo.create(
-                    ticket_id=ticket.id,
-                    routing_decision_id=routing_decision_id,
-                    reason_for_review=f"Low confidence prediction ({ml_prediction.combined_confidence:.2f})",
-                    ml_topic=ml_prediction.topic,
-                    ml_urgency=ml_prediction.urgency,
-                    ml_confidence=ml_prediction.combined_confidence,
-                    agent_recommendation={
-                        "ml_topic": ml_prediction.topic,
-                        "ml_urgency": ml_prediction.urgency,
-                    },
-                )
+                # Check if review already exists for this ticket
+                existing_review = await review_repo.get_pending_by_ticket(ticket.id)
+
+                if not existing_review:
+                    # Create human review record only if one doesn't exist
+                    await review_repo.create(
+                        ticket_id=ticket.id,
+                        routing_decision_id=routing_decision_id,
+                        reason_for_review=f"Low confidence prediction ({ml_prediction.combined_confidence:.2f})",
+                        ml_topic=ml_prediction.topic,
+                        ml_urgency=ml_prediction.urgency,
+                        ml_confidence=ml_prediction.combined_confidence,
+                        agent_recommendation={
+                            "ml_topic": ml_prediction.topic,
+                            "ml_urgency": ml_prediction.urgency,
+                        },
+                    )
+                    logger.info(f"Created human review for {ticket.id} (low confidence: {ml_prediction.combined_confidence:.2f})")
+                else:
+                    logger.info(f"Review already exists for {ticket.id}, skipping duplicate creation")
 
                 await ticket_repo.update_status(ticket.id, TicketStatus.HUMAN_REVIEW)
                 logger.info(f"Sent {ticket.id} to human review (low confidence: {ml_prediction.combined_confidence:.2f})")

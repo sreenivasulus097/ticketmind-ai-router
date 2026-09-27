@@ -40,6 +40,14 @@ class ReviewRepository:
         result = await self.db.execute(stmt)
         return result.scalar_one_or_none()
 
+    async def get_pending_by_ticket(self, ticket_id: UUID) -> HumanReview | None:
+        """Get pending review for a ticket (if exists)"""
+        stmt = select(HumanReview).where(
+            (HumanReview.ticket_id == ticket_id) & (HumanReview.status == ReviewStatus.PENDING)
+        )
+        result = await self.db.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def list_by_status(
         self,
         status: ReviewStatus,
