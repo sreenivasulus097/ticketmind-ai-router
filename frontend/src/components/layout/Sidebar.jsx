@@ -1,43 +1,72 @@
+import { useState, useEffect } from 'react'
 import { useLocation, Link } from 'react-router-dom'
+import { api } from '../../services/api'
+import './Sidebar.css'
 
 export function Sidebar() {
+  const [isExpanded, setIsExpanded] = useState(true)
+  const [pendingReviewCount, setPendingReviewCount] = useState(0)
   const location = useLocation()
+
+  useEffect(() => {
+    const fetchPendingReviews = async () => {
+      try {
+        const response = await api.get('/dashboard/overview')
+        setPendingReviewCount(response.data.human_review_pending || 0)
+      } catch (error) {
+        console.error('Failed to fetch pending reviews count:', error)
+      }
+    }
+    fetchPendingReviews()
+  }, [])
+
   const navItems = [
-    { label: 'Dashboard', path: '/dashboard' },
-    { label: 'Tickets', path: '/tickets' },
-    { label: 'Human Review', path: '/reviews' },
-    { label: 'Routing Rules', path: '/rules' },
-    { label: 'Performance', path: '/performance' }
+    { icon: '🏠', label: 'Dashboard', path: '/' },
+    { icon: '🎫', label: 'Tickets', path: '/tickets' },
+    { icon: '👁️', label: 'Reviews', path: '/reviews', badge: pendingReviewCount },
+    { icon: '⚙️', label: 'Rules', path: '/rules' },
+    { icon: '📊', label: 'Performance', path: '/performance' },
   ]
 
+  const isActive = (path) => location.pathname === path
+
   return (
-    <aside style={{
-      width: '250px',
-      backgroundColor: '#1f2937',
-      color: '#f3f4f6',
-      padding: '1.5rem 0',
-      overflow: 'auto',
-      borderRight: '1px solid #374151'
-    }}>
-      <h1 style={{ padding: '0 1.5rem', marginBottom: '2rem', fontSize: '1.25rem' }}>Ticket Router</h1>
-      <nav>
-        {navItems.map(item => (
+    <aside className={`sidebar ${isExpanded ? 'expanded' : 'collapsed'}`}>
+      {/* Logo */}
+      <div className="sidebar-logo">
+        <div className="logo-circle">TM</div>
+        {isExpanded && <span className="logo-text">TicketMind</span>}
+      </div>
+
+      {/* Navigation */}
+      <nav className="sidebar-nav">
+        {navItems.map((item) => (
           <Link
             key={item.path}
             to={item.path}
-            style={{
-              display: 'block',
-              padding: '0.75rem 1.5rem',
-              color: location.pathname === item.path ? '#3b82f6' : '#d1d5db',
-              textDecoration: 'none',
-              borderLeft: location.pathname === item.path ? '3px solid #3b82f6' : '3px solid transparent',
-              paddingLeft: location.pathname === item.path ? '1.47rem' : '1.5rem'
-            }}
+            className={`nav-item ${isActive(item.path) ? 'active' : ''}`}
+            title={!isExpanded ? item.label : ''}
           >
-            {item.label}
+            <span className="nav-icon">{item.icon}</span>
+            {isExpanded && <span className="nav-label">{item.label}</span>}
+            {isExpanded && item.badge && (
+              <span className="nav-badge">{item.badge}</span>
+            )}
           </Link>
         ))}
       </nav>
+
+      {/* User Avatar & Toggle */}
+      <div className="sidebar-footer">
+        <div className="user-avatar">👤</div>
+        <button
+          className="toggle-btn"
+          onClick={() => setIsExpanded(!isExpanded)}
+          title={isExpanded ? 'Collapse' : 'Expand'}
+        >
+          {isExpanded ? '◀' : '▶'}
+        </button>
+      </div>
     </aside>
   )
 }
