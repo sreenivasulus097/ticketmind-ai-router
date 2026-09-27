@@ -49,21 +49,35 @@ class TicketProcessor:
             from providers.ticketing.mock import MockTicketingProvider
             self.ticketing_provider = MockTicketingProvider()
 
-        # Initialize LLM provider for agent workflow
-        if settings.llm_provider == "openai" or settings.openai_api_key:
-            try:
-                from providers.llm.openai import OpenAIProvider
+        # Initialize LLM provider for agent workflow - MUST USE REAL LLM
+        logger.info(f"LLM Provider Setting: {settings.llm_provider}")
+        logger.info(f"OpenAI API Key Present: {bool(settings.openai_api_key)}")
+
+        # Try to use OpenAI first
+        openai_initialized = False
+        try:
+            from providers.llm.openai import OpenAIProvider
+            if settings.openai_api_key:
                 self.llm_provider = OpenAIProvider()
-                logger.info("Using OpenAI LLM provider for agent workflow")
-            except (ImportError, ValueError) as e:
-                logger.warning(f"OpenAI provider initialization failed: {e}")
-                from providers.llm.mock import MockLLMProvider
-                self.llm_provider = MockLLMProvider()
-                logger.info("Falling back to MockLLMProvider")
-        else:
-            from providers.llm.mock import MockLLMProvider
-            self.llm_provider = MockLLMProvider()
-            logger.info("Using MockLLMProvider (for development/testing)")
+                openai_initialized = True
+                logger.info("✅ Successfully initialized OpenAI LLM provider")
+            else:
+                logger.error("❌ OPENAI_API_KEY not set - agent workflow will NOT function properly")
+                logger.error("   Set OPENAI_API_KEY environment variable or openai_api_key in settings")
+                raise ValueError("OPENAI_API_KEY not configured")
+        except ImportError as e:
+            logger.error(f"❌ OpenAI package not installed: {e}")
+            logger.error("   Install with: pip install openai")
+            raise
+        except ValueError as e:
+            logger.error(f"❌ OpenAI initialization failed: {e}")
+            raise
+        except Exception as e:
+            logger.error(f"❌ Unexpected error initializing OpenAI: {e}")
+            raise
+
+        if not openai_initialized:
+            raise RuntimeError("Failed to initialize OpenAI LLM provider - cannot proceed with agent workflow")
 
         # Agent orchestrator will be initialized per-ticket with DB session
         self.orchestrator = None
