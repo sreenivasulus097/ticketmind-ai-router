@@ -39,6 +39,14 @@ class TicketProcessor:
             from providers.queue.mock import MockQueueProvider
             self.queue_provider = MockQueueProvider()
 
+        # Initialize ticketing provider
+        if settings.ticketing_provider == "zendesk":
+            from providers.ticketing.zendesk import ZendeskProvider
+            self.ticketing_provider = ZendeskProvider()
+        else:
+            from providers.ticketing.mock import MockTicketingProvider
+            self.ticketing_provider = MockTicketingProvider()
+
     async def process_ticket(self, db: AsyncSession, ticket_id: str) -> bool:
         """Process a single ticket through the complete pipeline"""
         try:
@@ -219,17 +227,78 @@ class TicketProcessor:
             return False
 
     async def _update_zendesk(self, db: AsyncSession, ticket: Ticket, routing_decision) -> bool:
-        """Update ticket in Zendesk (mock implementation)"""
+        """Update ticket in Zendesk with routing decision"""
+        zendesk_ticket_id = ticket.zendesk_ticket_id
+        routing_repo = RoutingRepository(db)
+
         try:
-            # In mock mode, always succeeds
+            logger.info(
+                f"[ZENDESK UPDATE] Updating ticket {zendesk_ticket_id} "
+                f"→ group {routing_decision.assigned_group_id} "
+                f"priority {routing_decision.zendesk_priority}"
+            )
+
+            # Step 1: Assign group and priority
+            assign_success = await self.ticketing_provider.assign_ticket(
+                ticket_id=zendesk_ticket_id,
+                group_id=routing_decision.assigned_group_id,
+                priority=routing_decision.zendesk_priority
+            )
+
+            if not assign_success:
+                logger.error(
+                    f"[ZENDESK UPDATE] ❌ assign_ticket returned False for {zendesk_ticket_id}"
+                )
+                routing_decision.zendesk_updated = False
+                routing_decision.zendesk_update_error = "assign_ticket failed"
+                await db.commit()
+                return False
+
+            # Step 2: Add internal note with AI decision
+            note = (
+                f"=== AI ROUTING DECISION ===\n"
+                f"Topic      : {routing_decision.topic_final}\n"
+                f"Urgency    : {routing_decision.urgency_final}\n"
+                f"Confidence : {round(routing_decision.confidence_final * 100, 1)}%\n"
+                f"Team       : {routing_decision.assigned_team}\n"
+                f"Path       : {routing_decision.routing_path}\n"
+                f"Reason     : {routing_decision.reason}\n"
+                f"==========================="
+            )
+
+            comment_success = await self.ticketing_provider.add_comment(
+                ticket_id=zendesk_ticket_id,
+                body=note,
+                public=False
+            )
+
+            if not comment_success:
+                logger.warning(
+                    f"[ZENDESK UPDATE] ⚠️  add_comment returned False for {zendesk_ticket_id}, "
+                    f"but assignment succeeded"
+                )
+
+            # Step 3: Update zendesk_updated = True in DB
             routing_decision.zendesk_updated = True
+            routing_decision.zendesk_update_error = None
             await db.commit()
-            logger.info(f"Updated Zendesk for ticket {ticket.id}")
+
+            logger.info(
+                f"[ZENDESK UPDATE] ✅ Success: ticket {zendesk_ticket_id} "
+                f"assigned to {routing_decision.assigned_team}"
+            )
             return True
+
         except Exception as e:
-            logger.error(f"Failed to update Zendesk for {ticket.id}: {e}")
-            routing_decision.zendesk_update_error = str(e)
-            await db.commit()
+            logger.error(
+                f"[ZENDESK UPDATE] ❌ Exception for ticket {zendesk_ticket_id}: {str(e)}"
+            )
+            try:
+                routing_decision.zendesk_updated = False
+                routing_decision.zendesk_update_error = str(e)[:255]
+                await db.commit()
+            except Exception as db_error:
+                logger.error(f"[ZENDESK UPDATE] Failed to update DB error status: {db_error}")
             return False
 
     async def start(self):
