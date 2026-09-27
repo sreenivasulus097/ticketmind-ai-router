@@ -4,9 +4,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import func
 from datetime import datetime, timedelta
-from backend.db.session import get_db
-from backend.db.base import Ticket, TicketPrediction, RoutingDecision, HumanReview, AgentRun
-from backend.models.enums import TicketStatus, ReviewStatus, RoutingPath
+from db.session import get_db
+from db.base import Ticket, TicketPrediction, RoutingDecision, HumanReview, AgentRun, RoutingRule
+from models.enums import TicketStatus, ReviewStatus, RoutingPath
 
 logger = logging.getLogger(__name__)
 
@@ -313,4 +313,33 @@ async def get_agent_performance(db: AsyncSession = Depends(get_db)):
         }
     except Exception as e:
         logger.error(f"Error getting agent performance: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/rules")
+async def get_routing_rules(db: AsyncSession = Depends(get_db)):
+    """Get all active routing rules"""
+    try:
+        stmt = select(RoutingRule).where(RoutingRule.is_active == True).order_by(RoutingRule.priority_order)
+        result = await db.execute(stmt)
+        rules = result.scalars().all() or []
+
+        return {
+            "routing_rules": [
+                {
+                    "id": str(rule.id),
+                    "name": rule.name,
+                    "topic": rule.topic,
+                    "urgency": rule.urgency,
+                    "assigned_team": rule.assigned_team,
+                    "assigned_group_id": rule.assigned_group_id,
+                    "zendesk_priority": rule.zendesk_priority,
+                    "priority_order": rule.priority_order,
+                    "is_active": rule.is_active,
+                }
+                for rule in rules
+            ]
+        }
+    except Exception as e:
+        logger.error(f"Error getting routing rules: {e}")
         raise HTTPException(status_code=500, detail=str(e))
