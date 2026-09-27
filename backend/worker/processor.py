@@ -1,21 +1,23 @@
 import asyncio
 import logging
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
 from datetime import datetime
 from uuid import uuid4
 
-from backend.db.session import AsyncSessionLocal
-from backend.db.base import Ticket, AgentRun
-from backend.db.repositories.ticket_repository import TicketRepository
-from backend.db.repositories.prediction_repository import PredictionRepository
-from backend.db.repositories.routing_repository import RoutingRepository
-from backend.db.repositories.review_repository import ReviewRepository
-from backend.ml.mock_classifier import MockMLClassifier
-from backend.ml.confidence_gate import ConfidenceGate
-from backend.services.preprocessing_service import PreprocessingService
-from backend.services.routing_service import RoutingRuleEngine
-from backend.models.enums import TicketStatus, RoutingPath, ReviewStatus
-from backend.config.settings import settings
+from db.session import AsyncSessionLocal
+from db.base import Ticket, AgentRun
+from db.repositories.ticket_repository import TicketRepository
+from db.repositories.prediction_repository import PredictionRepository
+from db.repositories.routing_repository import RoutingRepository
+from db.repositories.review_repository import ReviewRepository
+from db.repositories.team_repository import TeamRepository
+from ml.mock_classifier import MockMLClassifier
+from ml.confidence_gate import ConfidenceGate
+from services.preprocessing_service import PreprocessingService
+from services.routing_service import RoutingRuleEngine
+from models.enums import TicketStatus, RoutingPath, ReviewStatus
+from config.settings import settings
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +30,14 @@ class TicketProcessor:
             medium_threshold=settings.medium_confidence_threshold,
         )
         self.preprocessing = PreprocessingService()
+
+        # Initialize queue provider
+        if settings.queue_provider == "azure_service_bus":
+            from providers.queue.azure_service_bus import AzureServiceBusProvider
+            self.queue_provider = AzureServiceBusProvider()
+        else:
+            from providers.queue.mock import MockQueueProvider
+            self.queue_provider = MockQueueProvider()
 
     async def process_ticket(self, db: AsyncSession, ticket_id: str) -> bool:
         """Process a single ticket through the complete pipeline"""
@@ -67,81 +77,85 @@ class TicketProcessor:
                 prediction_latency_ms=ml_prediction.latency_ms,
                 raw_scores=ml_prediction.raw_scores,
             )
+            # Save prediction ID immediately before session might expire
+            prediction_id = prediction.id
+
             logger.info(
                 f"Classified {ticket.id}: {ml_prediction.topic} ({ml_prediction.topic_confidence:.2f}), "
                 f"{ml_prediction.urgency} ({ml_prediction.urgency_confidence:.2f})"
             )
 
-            # Confidence gate
+            # Confidence gate evaluation
             confidence_level = self.confidence_gate.evaluate(ml_prediction)
-            logger.info(f"Confidence level for {ticket.id}: {confidence_level}")
+            logger.info(
+                f"Confidence gate for {ticket.id}: {confidence_level.value} "
+                f"(combined_confidence={ml_prediction.combined_confidence:.2f})"
+            )
 
             # Update status: routing
             await ticket_repo.update_status(ticket.id, TicketStatus.ROUTING)
 
-            # HIGH CONFIDENCE PATH: Use rules directly
-            if confidence_level.value == "high":
-                routing_decision_dict = await routing_engine.route(
-                    topic=ml_prediction.topic,
-                    urgency=ml_prediction.urgency,
-                    confidence=ml_prediction.combined_confidence,
+            # LOW CONFIDENCE PATH: Direct to human review (< 0.60)
+            if confidence_level.value == "low":
+                logger.info(
+                    f"Ticket {ticket.id}: Low confidence ({ml_prediction.combined_confidence:.2f}), "
+                    f"sending to human review directly"
                 )
 
+                # Get general team group ID from database
+                team_repo = TeamRepository(db)
+                general_team = await team_repo.get_by_name("General Inquiries")
+                general_group_id = general_team.zendesk_group_id if general_team else "general-group-001"
+
+                # Create routing decision for human review path
                 routing_decision = await routing_repo.create(
                     ticket_id=ticket.id,
-                    prediction_id=prediction.id,
-                    routing_path=RoutingPath.HIGH_CONFIDENCE,
-                    assigned_team=routing_decision_dict["assigned_team"],
-                    assigned_group_id=routing_decision_dict["assigned_group_id"],
-                    zendesk_priority=routing_decision_dict["zendesk_priority"],
+                    prediction_id=prediction_id,
+                    routing_path=RoutingPath.HUMAN_REVIEW,
+                    assigned_team="human_review",
+                    assigned_group_id=general_group_id,
+                    zendesk_priority="normal",
                     topic_final=ml_prediction.topic,
                     urgency_final=ml_prediction.urgency,
                     confidence_final=ml_prediction.combined_confidence,
-                    reason=routing_decision_dict["reason"],
-                    rule_applied=routing_decision_dict.get("rule_applied"),
+                    reason="Low confidence classification - requires human review",
+                    rule_applied=None,
                 )
 
-                # Update Zendesk
-                await self._update_zendesk(ticket, routing_decision, routing_repo)
-                await ticket_repo.update_status(ticket.id, TicketStatus.ROUTED)
-                logger.info(f"Routed {ticket.id} (high confidence) to {routing_decision.assigned_team}")
+                # Save routing decision ID immediately
+                routing_decision_id = routing_decision.id
 
-            # MEDIUM/LOW CONFIDENCE PATH: Run LLM agent workflow
-            else:
-                # Create agent run placeholder (real agents in Phase 5)
-                agent_run = AgentRun(
-                    id=uuid4(),
+                # Create human review record
+                await review_repo.create(
                     ticket_id=ticket.id,
-                    agent_name="placeholder",
-                    input_state={
-                        "ticket_id": str(ticket.id),
-                        "subject": ticket.subject,
-                        "description": ticket.description,
+                    routing_decision_id=routing_decision_id,
+                    reason_for_review=f"Low confidence prediction ({ml_prediction.combined_confidence:.2f})",
+                    ml_topic=ml_prediction.topic,
+                    ml_urgency=ml_prediction.urgency,
+                    ml_confidence=ml_prediction.combined_confidence,
+                    agent_recommendation={
                         "ml_topic": ml_prediction.topic,
                         "ml_urgency": ml_prediction.urgency,
-                        "ml_confidence": ml_prediction.combined_confidence,
                     },
-                    output_state={
-                        "final_topic": ml_prediction.topic,
-                        "final_urgency": ml_prediction.urgency,
-                        "final_team": None,
-                    },
-                    duration_ms=0,
                 )
-                db.add(agent_run)
-                await db.commit()
 
-                # For Phase 2, use rules as fallback
+                await ticket_repo.update_status(ticket.id, TicketStatus.HUMAN_REVIEW)
+                logger.info(f"Sent {ticket.id} to human review (low confidence: {ml_prediction.combined_confidence:.2f})")
+
+            # HIGH/MEDIUM CONFIDENCE PATH: Use routing rules
+            else:
                 routing_decision_dict = await routing_engine.route(
                     topic=ml_prediction.topic,
                     urgency=ml_prediction.urgency,
                     confidence=ml_prediction.combined_confidence,
                 )
 
+                routing_path = RoutingPath.HIGH_CONFIDENCE if confidence_level.value == "high" else RoutingPath.AGENT_WORKFLOW
+
                 routing_decision = await routing_repo.create(
                     ticket_id=ticket.id,
-                    prediction_id=prediction.id,
-                    routing_path=RoutingPath.AGENT_WORKFLOW if confidence_level.value == "medium" else RoutingPath.HUMAN_REVIEW,
+                    prediction_id=prediction_id,
+                    routing_path=routing_path,
                     assigned_team=routing_decision_dict["assigned_team"],
                     assigned_group_id=routing_decision_dict["assigned_group_id"],
                     zendesk_priority=routing_decision_dict["zendesk_priority"],
@@ -152,33 +166,42 @@ class TicketProcessor:
                     rule_applied=routing_decision_dict.get("rule_applied"),
                 )
 
-                # If LOW confidence, create human review
-                if confidence_level.value == "low":
-                    await review_repo.create(
+                # Save routing decision ID immediately
+                routing_decision_id = routing_decision.id
+
+                # Create agent run placeholder for MEDIUM confidence (for Phase 5)
+                if confidence_level.value == "medium":
+                    agent_run = AgentRun(
+                        id=uuid4(),
                         ticket_id=ticket.id,
-                        routing_decision_id=routing_decision.id,
-                        reason_for_review="Low confidence classification - agent review needed",
-                        ml_topic=ml_prediction.topic,
-                        ml_urgency=ml_prediction.urgency,
-                        ml_confidence=ml_prediction.combined_confidence,
-                        agent_recommendation={
-                            "team": routing_decision.assigned_team,
-                            "priority": routing_decision.zendesk_priority,
+                        agent_name="placeholder",
+                        input_state={
+                            "ticket_id": str(ticket.id),
+                            "subject": ticket.subject,
+                            "description": ticket.description,
+                            "ml_topic": ml_prediction.topic,
+                            "ml_urgency": ml_prediction.urgency,
+                            "ml_confidence": ml_prediction.combined_confidence,
                         },
+                        output_state={
+                            "final_topic": ml_prediction.topic,
+                            "final_urgency": ml_prediction.urgency,
+                            "final_team": routing_decision.assigned_team,
+                        },
+                        duration_ms=0,
                     )
-                    await ticket_repo.update_status(ticket.id, TicketStatus.HUMAN_REVIEW)
-                    logger.info(f"Created human review for {ticket.id} (low confidence)")
-                else:
-                    # MEDIUM: use agent routing
-                    await self._update_zendesk(ticket, routing_decision, routing_repo)
-                    await ticket_repo.update_status(ticket.id, TicketStatus.ROUTED)
-                    logger.info(f"Routed {ticket.id} (medium confidence via agents) to {routing_decision.assigned_team}")
+                    db.add(agent_run)
+
+                # Update Zendesk and mark as routed
+                await self._update_zendesk(db, ticket, routing_decision)
+                await ticket_repo.update_status(ticket.id, TicketStatus.ROUTED)
+                logger.info(
+                    f"Routed {ticket.id} ({confidence_level.value} confidence: {ml_prediction.combined_confidence:.2f}) "
+                    f"to {routing_decision.assigned_team}"
+                )
 
             # Mark processing complete
-            await db.execute(
-                "UPDATE tickets SET processing_completed_at = :now WHERE id = :id",
-                {"now": datetime.utcnow(), "id": str(ticket.id)},
-            )
+            ticket.processing_completed_at = datetime.utcnow()
             await db.commit()
             return True
 
@@ -192,46 +215,107 @@ class TicketProcessor:
                 pass
             return False
 
-    async def _update_zendesk(self, ticket: Ticket, routing_decision, routing_repo) -> bool:
+    async def _update_zendesk(self, db: AsyncSession, ticket: Ticket, routing_decision) -> bool:
         """Update ticket in Zendesk (mock implementation)"""
         try:
             # In mock mode, always succeeds
             routing_decision.zendesk_updated = True
-            await routing_repo.db.commit()
+            await db.commit()
             logger.info(f"Updated Zendesk for ticket {ticket.id}")
             return True
         except Exception as e:
             logger.error(f"Failed to update Zendesk for {ticket.id}: {e}")
             routing_decision.zendesk_update_error = str(e)
-            await routing_repo.db.commit()
+            await db.commit()
             return False
+
+    async def start(self):
+        """Start consuming messages from the queue continuously"""
+        logger.info("=" * 80)
+        logger.info("QUEUE CONSUMER STARTED")
+        logger.info("=" * 80)
+        logger.info(f"Listening to queue: {settings.azure_service_bus_queue_name}")
+        logger.info("Waiting for messages...")
+        logger.info("=" * 80)
+
+        while True:
+            try:
+                # Receive messages from queue
+                messages = await self.queue_provider.receive_messages(
+                    queue_name=settings.azure_service_bus_queue_name,
+                    max_messages=10,
+                    max_wait_time=5
+                )
+
+                if messages:
+                    logger.info(f"Processing {len(messages)} messages from queue")
+
+                    for message in messages:
+                        try:
+                            message_body = message.get('body', {})
+                            ticket_id = message_body.get('ticket_id')
+                            zendesk_id = message_body.get('zendesk_ticket_id')
+
+                            logger.info(f"Processing message: ticket_id={ticket_id}, zendesk_id={zendesk_id}")
+
+                            # Process the ticket
+                            async with AsyncSessionLocal() as db:
+                                success = await self.process_ticket(db, zendesk_id)
+
+                            # Complete the message (delete from queue)
+                            if success:
+                                await self.queue_provider.complete_message(
+                                    message_id=message['id'],
+                                    message_obj=message['message_obj']
+                                )
+                                logger.info(f"✅ Completed message for ticket {zendesk_id}")
+                            else:
+                                logger.warning(f"⚠️  Processing failed for ticket {zendesk_id}, moving to dead-letter")
+                                await self.queue_provider.dead_letter_message(
+                                    message_id=message['id'],
+                                    reason=f"Processing failed for zendesk ticket {zendesk_id}",
+                                    message_obj=message['message_obj']
+                                )
+
+                        except Exception as e:
+                            logger.error(f"Error processing message: {str(e)}", exc_info=True)
+                            try:
+                                await self.queue_provider.dead_letter_message(
+                                    message_id=message.get('id', 'unknown'),
+                                    reason=f"Exception during processing: {str(e)}",
+                                    message_obj=message.get('message_obj')
+                                )
+                            except:
+                                logger.error(f"Failed to dead-letter message", exc_info=True)
+                else:
+                    # No messages, wait before checking again
+                    await asyncio.sleep(5)
+
+            except Exception as e:
+                logger.error(f"Error in queue consumer: {str(e)}", exc_info=True)
+                await asyncio.sleep(5)
 
 
 async def run_processor():
-    """Main processor loop - pulls from mock queue and processes"""
+    """Main processor - starts queue consumer and loads routing rules"""
     processor = TicketProcessor()
 
-    # Load routing rules on startup
+    # Load routing rules and teams on startup
     async with AsyncSessionLocal() as db:
         routing_engine = RoutingRuleEngine(db)
         await routing_engine.seed_default_rules()
+
+        # Log teams configuration
+        team_repo = TeamRepository(db)
+        teams = await team_repo.get_all_active()
+        logger.info("=" * 80)
+        logger.info("TEAM CONFIGURATION (from database)")
+        logger.info("=" * 80)
+        for team in teams:
+            logger.info(f"{team.name}: {team.zendesk_group_id}")
+        logger.info("=" * 80)
+
         await routing_engine.load_rules()
 
-    logger.info("Ticket processor started")
-
-    # In mock mode, fetch all unprocessed tickets
-    while True:
-        try:
-            async with AsyncSessionLocal() as db:
-                ticket_repo = TicketRepository(db)
-                unprocessed, _ = await ticket_repo.list(status=TicketStatus.RECEIVED, limit=10)
-
-                for ticket in unprocessed:
-                    await processor.process_ticket(db, ticket.zendesk_ticket_id)
-
-                # Sleep before checking again
-                await asyncio.sleep(5)
-
-        except Exception as e:
-            logger.error(f"Error in processor loop: {e}", exc_info=True)
-            await asyncio.sleep(10)
+    # Start consuming from queue
+    await processor.start()

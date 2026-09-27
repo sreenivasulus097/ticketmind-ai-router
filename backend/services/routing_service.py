@@ -2,8 +2,9 @@ import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
-from backend.db.base import RoutingRule
-from backend.models.enums import RoutingPath, ZendeskPriority
+from db.base import RoutingRule, Team
+from db.repositories.team_repository import TeamRepository
+from models.enums import RoutingPath, ZendeskPriority
 
 logger = logging.getLogger(__name__)
 
@@ -60,28 +61,52 @@ class RoutingRuleEngine:
 
         # Ultimate fallback - should not reach here
         logger.warning(f"No routing rule found for {topic}/{urgency}, using fallback")
+        team_repo = TeamRepository(self.db)
+        general_team = await team_repo.get_by_name("General Inquiries")
+        general_group_id = general_team.zendesk_group_id if general_team else "general-group-001"
+
         return {
-            "assigned_team": "Support",
-            "assigned_group_id": "support-group-001",
+            "assigned_team": "General Inquiries",
+            "assigned_group_id": general_group_id,
             "zendesk_priority": "normal",
             "rule_applied": None,
             "reason": "Fallback routing - no matching rule found",
         }
 
     async def seed_default_rules(self) -> None:
-        """Create default routing rules if none exist"""
-        existing = await self.db.execute(select(RoutingRule))
-        if existing.scalars().first():
+        """Create default teams and routing rules if they don't exist"""
+        existing_rules = await self.db.execute(select(RoutingRule))
+        if existing_rules.scalars().first():
             logger.info("Routing rules already exist, skipping seed")
             return
 
+        # Create default teams if they don't exist
+        team_repo = TeamRepository(self.db)
+        teams_to_create = [
+            ("Fraud Team", "fraud-group-001", "Handles fraud-related tickets"),
+            ("Technical Support", "technical-group-001", "Handles technical support tickets"),
+            ("Billing Team", "billing-group-001", "Handles billing and payment issues"),
+            ("Account Management", "account-group-001", "Handles account management requests"),
+            ("General Inquiries", "general-group-001", "Handles general inquiries"),
+        ]
+
+        teams = {}
+        for team_name, group_id, desc in teams_to_create:
+            existing_team = await team_repo.get_by_name(team_name)
+            if not existing_team:
+                team = await team_repo.create(team_name, group_id, desc)
+                teams[team_name] = team
+            else:
+                teams[team_name] = existing_team
+
+        # Create routing rules using team group IDs from database
         rules = [
             RoutingRule(
                 name="Fraud Critical",
                 topic="Fraud",
                 urgency="Critical",
                 assigned_team="Fraud Team",
-                assigned_group_id="fraud-group-001",
+                assigned_group_id=teams["Fraud Team"].zendesk_group_id,
                 zendesk_priority="urgent",
                 priority_order=1,
                 is_active=True,
@@ -91,7 +116,7 @@ class RoutingRuleEngine:
                 topic="Fraud",
                 urgency=None,
                 assigned_team="Fraud Team",
-                assigned_group_id="fraud-group-001",
+                assigned_group_id=teams["Fraud Team"].zendesk_group_id,
                 zendesk_priority="urgent",
                 priority_order=2,
                 is_active=True,
@@ -101,7 +126,7 @@ class RoutingRuleEngine:
                 topic="Technical",
                 urgency="High",
                 assigned_team="Technical Support",
-                assigned_group_id="technical-group-001",
+                assigned_group_id=teams["Technical Support"].zendesk_group_id,
                 zendesk_priority="high",
                 priority_order=3,
                 is_active=True,
@@ -111,7 +136,7 @@ class RoutingRuleEngine:
                 topic="Technical",
                 urgency=None,
                 assigned_team="Technical Support",
-                assigned_group_id="technical-group-001",
+                assigned_group_id=teams["Technical Support"].zendesk_group_id,
                 zendesk_priority="normal",
                 priority_order=4,
                 is_active=True,
@@ -121,7 +146,7 @@ class RoutingRuleEngine:
                 topic="Billing",
                 urgency="High",
                 assigned_team="Billing Team",
-                assigned_group_id="billing-group-001",
+                assigned_group_id=teams["Billing Team"].zendesk_group_id,
                 zendesk_priority="high",
                 priority_order=5,
                 is_active=True,
@@ -131,7 +156,7 @@ class RoutingRuleEngine:
                 topic="Billing",
                 urgency=None,
                 assigned_team="Billing Team",
-                assigned_group_id="billing-group-001",
+                assigned_group_id=teams["Billing Team"].zendesk_group_id,
                 zendesk_priority="normal",
                 priority_order=6,
                 is_active=True,
@@ -141,7 +166,7 @@ class RoutingRuleEngine:
                 topic="Account",
                 urgency=None,
                 assigned_team="Account Management",
-                assigned_group_id="account-group-001",
+                assigned_group_id=teams["Account Management"].zendesk_group_id,
                 zendesk_priority="normal",
                 priority_order=7,
                 is_active=True,
@@ -151,7 +176,7 @@ class RoutingRuleEngine:
                 topic="Refund",
                 urgency=None,
                 assigned_team="Billing Team",
-                assigned_group_id="billing-group-001",
+                assigned_group_id=teams["Billing Team"].zendesk_group_id,
                 zendesk_priority="normal",
                 priority_order=8,
                 is_active=True,
@@ -161,7 +186,7 @@ class RoutingRuleEngine:
                 topic="General",
                 urgency=None,
                 assigned_team="General Inquiries",
-                assigned_group_id="general-group-001",
+                assigned_group_id=teams["General Inquiries"].zendesk_group_id,
                 zendesk_priority="low",
                 priority_order=9,
                 is_active=True,
@@ -172,5 +197,5 @@ class RoutingRuleEngine:
             self.db.add(rule)
 
         await self.db.commit()
-        logger.info(f"Seeded {len(rules)} default routing rules")
+        logger.info(f"Seeded {len(teams)} teams and {len(rules)} default routing rules")
         self.rules_cache = None  # Clear cache to force reload

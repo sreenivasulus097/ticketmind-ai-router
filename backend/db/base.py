@@ -3,7 +3,7 @@ from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship
 import uuid
 from datetime import datetime
-from backend.models.enums import (
+from models.enums import (
     TicketStatus, TicketTopic, TicketUrgency, RoutingPath, ReviewStatus, ZendeskPriority
 )
 
@@ -22,7 +22,7 @@ class Ticket(Base):
     requester_email = Column(String, nullable=False)
     channel = Column(String, nullable=True)
     raw_payload = Column(JSON, nullable=False)
-    status = Column(SQLEnum(TicketStatus), default=TicketStatus.RECEIVED, index=True)
+    status = Column(String, default=TicketStatus.RECEIVED.value, index=True)
     processing_started_at = Column(DateTime, nullable=True)
     processing_completed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
@@ -63,7 +63,7 @@ class RoutingDecision(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     ticket_id = Column(UUID(as_uuid=True), ForeignKey("tickets.id"), nullable=False, index=True)
     prediction_id = Column(UUID(as_uuid=True), ForeignKey("ticket_predictions.id"), nullable=True)
-    routing_path = Column(SQLEnum(RoutingPath), nullable=False)
+    routing_path = Column(String, nullable=False)
     assigned_team = Column(String, nullable=False)
     assigned_group_id = Column(String, nullable=False)
     zendesk_priority = Column(String, nullable=False)
@@ -116,7 +116,7 @@ class HumanReview(Base):
     reviewer_decision = Column(String, nullable=True)
     reviewer_team = Column(String, nullable=True)
     reviewer_notes = Column(Text, nullable=True)
-    status = Column(SQLEnum(ReviewStatus), default=ReviewStatus.PENDING, index=True)
+    status = Column(String, default=ReviewStatus.PENDING.value, index=True)
     reviewed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
@@ -126,6 +126,18 @@ class HumanReview(Base):
     __table_args__ = (
         Index("idx_human_review_status_created", "status", "created_at"),
     )
+
+
+class Team(Base):
+    __tablename__ = "teams"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name = Column(String, unique=True, nullable=False, index=True)
+    zendesk_group_id = Column(String, nullable=False, unique=True)
+    description = Column(Text, nullable=True)
+    is_active = Column(Boolean, default=True, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class RoutingRule(Base):
