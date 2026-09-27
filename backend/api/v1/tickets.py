@@ -1,15 +1,19 @@
 import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from backend.db.session import get_db
-from backend.db.repositories.ticket_repository import TicketRepository
-from backend.db.repositories.prediction_repository import PredictionRepository
-from backend.db.repositories.routing_repository import RoutingRepository
-from backend.db.repositories.review_repository import ReviewRepository
-from backend.services.ticket_service import TicketService
-from backend.providers.ticketing.mock import MockTicketingProvider
-from backend.worker.processor import TicketProcessor
-from backend.schemas.ticket import TicketResponse
+from datetime import datetime
+from db.session import get_db
+from db.repositories.ticket_repository import TicketRepository
+from db.repositories.prediction_repository import PredictionRepository
+from db.repositories.routing_repository import RoutingRepository
+from db.repositories.review_repository import ReviewRepository
+from services.ticket_service import TicketService
+from providers.ticketing.mock import MockTicketingProvider
+from providers.queue.base import BaseQueueProvider
+from app.dependencies import get_queue_provider
+from config.settings import settings
+from worker.processor import TicketProcessor
+from schemas.ticket import TicketResponse
 from uuid import UUID
 
 logger = logging.getLogger(__name__)
@@ -18,23 +22,54 @@ router = APIRouter(prefix="/tickets", tags=["tickets"])
 
 
 @router.post("/webhook")
-async def webhook_receive(request: Request, db: AsyncSession = Depends(get_db)):
-    """Receive ticket from Zendesk webhook"""
+async def webhook_receive(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    queue_provider: BaseQueueProvider = Depends(get_queue_provider)
+):
+    """Receive ticket from Zendesk webhook and queue for processing"""
     try:
         raw_payload = await request.json()
+        logger.info(f"Webhook received with payload: {raw_payload.get('id', 'unknown')}")
 
         provider = MockTicketingProvider()
         service = TicketService(db, provider)
 
         ticket = await service.ingest_ticket(raw_payload)
+        logger.info(f"Ticket ingested: {ticket.id}, zendesk_id: {ticket.zendesk_ticket_id}")
+
+        # Prepare message for queue
+        queue_message = {
+            "ticket_id": str(ticket.id),
+            "zendesk_ticket_id": ticket.zendesk_ticket_id,
+            "subject": ticket.subject,
+            "description": ticket.description,
+            "requester_name": ticket.requester_name,
+            "requester_email": ticket.requester_email,
+            "status": ticket.status,
+            "channel": ticket.channel,
+            "received_at": datetime.utcnow().isoformat()
+        }
+
+        # Send to queue
+        queue_name = settings.azure_service_bus_queue_name
+        logger.info(f"Pushing ticket to queue '{queue_name}': {ticket.zendesk_ticket_id}")
+
+        queue_sent = await queue_provider.send_message(queue_name, queue_message)
+
+        if queue_sent:
+            logger.info(f"Message successfully sent to queue for ticket: {ticket.zendesk_ticket_id}")
+        else:
+            logger.warning(f"Failed to send message to queue for ticket: {ticket.zendesk_ticket_id}")
 
         return {
             "status": "received",
             "ticket_id": str(ticket.id),
             "zendesk_ticket_id": ticket.zendesk_ticket_id,
+            "queued": queue_sent
         }
     except Exception as e:
-        logger.error(f"Error receiving webhook: {e}")
+        logger.error(f"Error receiving webhook: {e}", exc_info=True)
         raise HTTPException(status_code=400, detail=str(e))
 
 
@@ -97,6 +132,9 @@ async def list_tickets(
                     "status": t.status,
                     "requester_email": t.requester_email,
                     "created_at": t.created_at.isoformat() if t.created_at else None,
+                    "topic": t.predictions[0].topic if t.predictions else None,
+                    "urgency": t.predictions[0].urgency if t.predictions else None,
+                    "ml_confidence": t.predictions[0].combined_confidence if t.predictions else None,
                 }
                 for t in tickets
             ],
