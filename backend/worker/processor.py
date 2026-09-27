@@ -210,10 +210,12 @@ class TicketProcessor:
             logger.error(f"Error processing ticket {ticket_id}: {e}", exc_info=True)
             # Update status to FAILED
             try:
-                ticket_repo = TicketRepository(db)
-                await ticket_repo.update_status(ticket.id, TicketStatus.FAILED)
-            except:
-                pass
+                if 'ticket' in locals() and ticket:
+                    ticket_repo = TicketRepository(db)
+                    await ticket_repo.update_status(ticket.id, TicketStatus.FAILED)
+                    logger.info(f"Marked ticket {ticket.id} as FAILED")
+            except Exception as status_error:
+                logger.warning(f"Could not update ticket status to FAILED: {status_error}")
             return False
 
     async def _update_zendesk(self, db: AsyncSession, ticket: Ticket, routing_decision) -> bool:
@@ -252,10 +254,13 @@ class TicketProcessor:
                     logger.info(f"Processing {len(messages)} messages from queue")
 
                     for message in messages:
+                        message_id = None
+                        zendesk_id = None
                         try:
                             message_body = message.get('body', {})
                             ticket_id = message_body.get('ticket_id')
                             zendesk_id = message_body.get('zendesk_ticket_id')
+                            message_id = message.get('id', 'unknown')
 
                             logger.info(f"Processing message: ticket_id={ticket_id}, zendesk_id={zendesk_id}")
 
@@ -265,29 +270,38 @@ class TicketProcessor:
 
                             # Complete the message (delete from queue)
                             if success:
-                                await self.queue_provider.complete_message(
-                                    message_id=message['id'],
-                                    message_obj=message['message_obj']
-                                )
-                                logger.info(f"✅ Completed message for ticket {zendesk_id}")
+                                try:
+                                    await self.queue_provider.complete_message(
+                                        message_id=message_id,
+                                        message_obj=message.get('message_obj')
+                                    )
+                                    logger.info(f"✅ Completed message for ticket {zendesk_id}")
+                                except Exception as complete_error:
+                                    logger.error(f"Failed to complete message {message_id}: {complete_error}")
                             else:
                                 logger.warning(f"⚠️  Processing failed for ticket {zendesk_id}, moving to dead-letter")
-                                await self.queue_provider.dead_letter_message(
-                                    message_id=message['id'],
-                                    reason=f"Processing failed for zendesk ticket {zendesk_id}",
-                                    message_obj=message['message_obj']
-                                )
+                                try:
+                                    await self.queue_provider.dead_letter_message(
+                                        message_id=message_id,
+                                        reason=f"Processing failed for zendesk ticket {zendesk_id}",
+                                        message_obj=message.get('message_obj')
+                                    )
+                                    logger.info(f"Message {message_id} moved to dead-letter")
+                                except Exception as dl_error:
+                                    logger.error(f"Failed to dead-letter message {message_id}: {dl_error}", exc_info=True)
 
                         except Exception as e:
-                            logger.error(f"Error processing message: {str(e)}", exc_info=True)
+                            logger.error(f"Error processing message {message_id}: {str(e)}", exc_info=True)
                             try:
-                                await self.queue_provider.dead_letter_message(
-                                    message_id=message.get('id', 'unknown'),
-                                    reason=f"Exception during processing: {str(e)}",
-                                    message_obj=message.get('message_obj')
-                                )
-                            except:
-                                logger.error(f"Failed to dead-letter message", exc_info=True)
+                                if message_id and message.get('message_obj'):
+                                    await self.queue_provider.dead_letter_message(
+                                        message_id=message_id,
+                                        reason=f"Exception during processing: {str(e)[:100]}",
+                                        message_obj=message.get('message_obj')
+                                    )
+                                    logger.info(f"Message {message_id} moved to dead-letter due to exception")
+                            except Exception as dl_error:
+                                logger.error(f"Failed to dead-letter message {message_id}: {dl_error}", exc_info=True)
                 else:
                     # No messages, wait before checking again
                     await asyncio.sleep(5)
