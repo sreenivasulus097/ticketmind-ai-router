@@ -50,18 +50,20 @@ class TicketProcessor:
             self.ticketing_provider = MockTicketingProvider()
 
         # Initialize LLM provider for agent workflow
-        try:
-            if settings.llm_provider == "openai":
+        if settings.llm_provider == "openai" or settings.openai_api_key:
+            try:
                 from providers.llm.openai import OpenAIProvider
                 self.llm_provider = OpenAIProvider()
-            else:
+                logger.info("Using OpenAI LLM provider for agent workflow")
+            except (ImportError, ValueError) as e:
+                logger.warning(f"OpenAI provider initialization failed: {e}")
                 from providers.llm.mock import MockLLMProvider
                 self.llm_provider = MockLLMProvider()
-        except ImportError:
-            # Fall back to mock if provider not available
+                logger.info("Falling back to MockLLMProvider")
+        else:
             from providers.llm.mock import MockLLMProvider
             self.llm_provider = MockLLMProvider()
-            logger.info("LLM provider not available, using MockLLMProvider")
+            logger.info("Using MockLLMProvider (for development/testing)")
 
         # Agent orchestrator will be initialized per-ticket with DB session
         self.orchestrator = None

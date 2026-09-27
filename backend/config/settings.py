@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = "gpt-4o-mini"
 
+    # OpenAI
+    openai_api_key: str = ""  # Set via OPENAI_API_KEY env var
+    openai_model: str = "gpt-4"  # gpt-4 | gpt-3.5-turbo
+
     # ML Model
     ml_model_path: str = "./trained_model"
     ml_provider: str = "mock"  # mock | distilbert
