@@ -166,8 +166,9 @@ class TicketProcessor:
                     rule_applied=routing_decision_dict.get("rule_applied"),
                 )
 
-                # Save routing decision ID immediately
+                # Save routing decision ID and assigned team immediately
                 routing_decision_id = routing_decision.id
+                assigned_team = routing_decision.assigned_team
 
                 # Create agent run placeholder for MEDIUM confidence (for Phase 5)
                 if confidence_level.value == "medium":
@@ -186,7 +187,7 @@ class TicketProcessor:
                         output_state={
                             "final_topic": ml_prediction.topic,
                             "final_urgency": ml_prediction.urgency,
-                            "final_team": routing_decision.assigned_team,
+                            "final_team": assigned_team,
                         },
                         duration_ms=0,
                     )
@@ -197,7 +198,7 @@ class TicketProcessor:
                 await ticket_repo.update_status(ticket.id, TicketStatus.ROUTED)
                 logger.info(
                     f"Routed {ticket.id} ({confidence_level.value} confidence: {ml_prediction.combined_confidence:.2f}) "
-                    f"to {routing_decision.assigned_team}"
+                    f"to {assigned_team}"
                 )
 
             # Mark processing complete
