@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useLocation, Link } from 'react-router-dom'
-import { api } from '../../services/api'
+import api from '../../services/api'
 import './Sidebar.css'
 
 export function Sidebar() {
