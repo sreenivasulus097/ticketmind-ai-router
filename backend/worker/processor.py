@@ -18,6 +18,8 @@ from services.preprocessing_service import PreprocessingService
 from services.routing_service import RoutingRuleEngine
 from models.enums import TicketStatus, RoutingPath, ReviewStatus
 from config.settings import settings
+from agents.orchestrator import AgentOrchestrator
+from agents.state import AgentState
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +48,23 @@ class TicketProcessor:
         else:
             from providers.ticketing.mock import MockTicketingProvider
             self.ticketing_provider = MockTicketingProvider()
+
+        # Initialize LLM provider for agent workflow
+        try:
+            if settings.llm_provider == "openai":
+                from providers.llm.openai import OpenAIProvider
+                self.llm_provider = OpenAIProvider()
+            else:
+                from providers.llm.mock import MockLLMProvider
+                self.llm_provider = MockLLMProvider()
+        except ImportError:
+            # Fall back to mock if provider not available
+            from providers.llm.mock import MockLLMProvider
+            self.llm_provider = MockLLMProvider()
+            logger.info("LLM provider not available, using MockLLMProvider")
+
+        # Agent orchestrator will be initialized per-ticket with DB session
+        self.orchestrator = None
 
     async def process_ticket(self, db: AsyncSession, ticket_id: str) -> bool:
         """Process a single ticket through the complete pipeline"""
@@ -185,28 +204,96 @@ class TicketProcessor:
                 routing_decision_id = routing_decision.id
                 assigned_team = routing_decision.assigned_team
 
-                # Create agent run placeholder for MEDIUM confidence (for Phase 5)
+                # Run agent workflow for MEDIUM confidence (6-agent orchestration)
                 if confidence_level.value == "medium":
-                    agent_run = AgentRun(
-                        id=uuid4(),
-                        ticket_id=ticket.id,
-                        agent_name="placeholder",
-                        input_state={
+                    import time
+                    start_time = time.time()
+
+                    try:
+                        # Create orchestrator with DB session
+                        orchestrator = AgentOrchestrator(self.llm_provider, db)
+
+                        # Prepare initial state for agent workflow
+                        agent_state: AgentState = {
                             "ticket_id": str(ticket.id),
-                            "subject": ticket.subject,
-                            "description": ticket.description,
+                            "ticket_subject": ticket.subject,
+                            "ticket_description": ticket.description,
+                            "ticket_requester_email": ticket.requester_email,
+                            "ticket_channel": ticket.channel or "unknown",
                             "ml_topic": ml_prediction.topic,
                             "ml_urgency": ml_prediction.urgency,
-                            "ml_confidence": ml_prediction.combined_confidence,
-                        },
-                        output_state={
-                            "final_topic": ml_prediction.topic,
-                            "final_urgency": ml_prediction.urgency,
-                            "final_team": assigned_team,
-                        },
-                        duration_ms=0,
-                    )
-                    db.add(agent_run)
+                            "ml_topic_confidence": ml_prediction.topic_confidence,
+                            "ml_urgency_confidence": ml_prediction.urgency_confidence,
+                            "ml_combined_confidence": ml_prediction.combined_confidence,
+                            "confidence_level": confidence_level.value,
+                            "ticket_analysis": None,
+                            "topic_analysis": None,
+                            "urgency_analysis": None,
+                            "policy_context": None,
+                            "routing_proposal": None,
+                            "validation_result": None,
+                            "final_topic": None,
+                            "final_urgency": None,
+                            "final_team": None,
+                            "final_group_id": None,
+                            "final_priority": None,
+                            "final_confidence": None,
+                            "final_reason": None,
+                            "needs_human_review": False,
+                            "human_review_reason": None,
+                            "agent_trace": [],
+                            "errors": [],
+                            "llm_tokens_total": 0,
+                            "llm_cost_total_usd": 0.0,
+                        }
+
+                        # Run 6-agent workflow
+                        agent_state = await orchestrator.run_workflow(agent_state)
+
+                        duration_ms = int((time.time() - start_time) * 1000)
+
+                        # Record agent run with actual results
+                        agent_run = AgentRun(
+                            id=uuid4(),
+                            ticket_id=ticket.id,
+                            agent_name="AgentOrchestrator",
+                            input_state=agent_state,
+                            output_state={
+                                "final_topic": agent_state.get("final_topic") or ml_prediction.topic,
+                                "final_urgency": agent_state.get("final_urgency") or ml_prediction.urgency,
+                                "final_team": agent_state.get("final_team") or assigned_team,
+                                "needs_human_review": agent_state.get("needs_human_review", False),
+                                "human_review_reason": agent_state.get("human_review_reason"),
+                                "agents_executed": len(agent_state.get("agent_trace", [])),
+                                "errors_count": len(agent_state.get("errors", [])),
+                            },
+                            llm_tokens_used=agent_state.get("llm_tokens_total", 0),
+                            llm_cost_usd=agent_state.get("llm_cost_total_usd", 0.0),
+                            duration_ms=duration_ms,
+                        )
+                        db.add(agent_run)
+
+                        logger.info(
+                            f"[AGENT WORKFLOW] Completed for {ticket.id}: "
+                            f"agents={len(agent_state.get('agent_trace', []))}, "
+                            f"tokens={agent_state.get('llm_tokens_total', 0)}, "
+                            f"cost=${agent_state.get('llm_cost_total_usd', 0):.4f}, "
+                            f"duration={duration_ms}ms"
+                        )
+
+                    except Exception as e:
+                        logger.error(f"[AGENT WORKFLOW ERROR] Failed for {ticket.id}: {e}")
+                        # Fall back to routing decision if agent workflow fails
+                        agent_run = AgentRun(
+                            id=uuid4(),
+                            ticket_id=ticket.id,
+                            agent_name="AgentOrchestrator",
+                            input_state={"error": str(e)},
+                            output_state={},
+                            error=str(e),
+                            duration_ms=int((time.time() - start_time) * 1000),
+                        )
+                        db.add(agent_run)
 
                 # Update Zendesk and mark as routed
                 await self._update_zendesk(db, ticket, routing_decision)

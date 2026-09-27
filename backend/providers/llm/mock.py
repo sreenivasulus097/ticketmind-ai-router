@@ -29,7 +29,10 @@ class MockLLMProvider(BaseLLMProvider):
         full_prompt = f"{system_prompt}\n{user_prompt}".lower()
 
         # Determine response type from prompt keywords
-        if "ticket_analysis" in full_prompt or "analyze" in full_prompt:
+        # Order matters - check most specific patterns first
+
+        # 1. Ticket analysis (most specific)
+        if "analyzing a customer support ticket" in full_prompt or ("analyze this ticket" in full_prompt and "extract key information" in full_prompt):
             content = json.dumps({
                 "main_issue": "Customer issue identification from ticket",
                 "customer_sentiment": "neutral",
@@ -38,27 +41,35 @@ class MockLLMProvider(BaseLLMProvider):
                 "missing_info": [],
                 "key_entities": ["customer", "payment", "account"]
             })
-        elif "topic" in full_prompt and "classify" in full_prompt:
+
+        # 2. Topic classification (check before validation)
+        elif "topic classification expert" in full_prompt or ("topic" in full_prompt and "determine the most accurate topic" in full_prompt):
             content = json.dumps({
                 "topic": "Billing",
                 "confidence": 0.89,
                 "reasoning": "Keywords: payment, charge, invoice",
                 "ml_agreement": True
             })
-        elif "urgency" in full_prompt and "assess" in full_prompt:
+
+        # 3. Urgency assessment
+        elif "urgency assessment expert" in full_prompt or ("urgency" in full_prompt and "assess the true urgency" in full_prompt):
             content = json.dumps({
                 "urgency": "High",
                 "confidence": 0.87,
                 "reasoning": "Payment blocked, immediate impact",
                 "escalation_required": False
             })
-        elif "policy" in full_prompt or "routing" in full_prompt:
+
+        # 4. Policy routing
+        elif "routing policy specialist" in full_prompt or ("policy" in full_prompt and "which policy applies" in full_prompt):
             content = json.dumps({
                 "applicable_policy": "Billing escalation policy",
                 "routing_guidance": "Route to billing team",
                 "escalation_notes": "Standard billing issue"
             })
-        elif "assign" in full_prompt or "propose" in full_prompt:
+
+        # 5. Routing proposal
+        elif "routing specialist" in full_prompt or ("propose routing" in full_prompt and "allowed teams" in full_prompt):
             content = json.dumps({
                 "proposed_team": "Billing Team",
                 "proposed_group_id": "billing-group-001",
@@ -66,13 +77,16 @@ class MockLLMProvider(BaseLLMProvider):
                 "confidence": 0.92,
                 "reasoning": "Billing topic with normal urgency"
             })
-        elif "valid" in full_prompt or "validation" in full_prompt:
+
+        # 6. Validation (check last, most generic)
+        elif "validation specialist" in full_prompt or ("routing valid" in full_prompt and "allowed teams" in full_prompt):
             content = json.dumps({
                 "is_valid": True,
                 "validation_status": "valid",
                 "issues_found": [],
                 "final_recommendation": "Proceed with routing"
             })
+
         else:
             content = json.dumps({
                 "status": "ok",
