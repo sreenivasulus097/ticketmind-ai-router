@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, DateTime, Integer, Float, Boolean, UUID, ForeignKey, JSON, Enum as SQLEnum, Index
+from sqlalchemy import Column, String, Text, DateTime, Integer, Float, Boolean, UUID, ForeignKey, JSON, Enum as SQLEnum, Index, text
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship
 import uuid
@@ -125,6 +125,8 @@ class HumanReview(Base):
 
     __table_args__ = (
         Index("idx_human_review_status_created", "status", "created_at"),
+        Index("idx_human_review_pending_ticket", "ticket_id", unique=True,
+              postgresql_where=text("status = 'pending'")),
     )
 
 
