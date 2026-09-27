@@ -149,74 +149,24 @@ class TicketProcessor:
             # Update status: routing
             await ticket_repo.update_status(ticket.id, TicketStatus.ROUTING)
 
-            # LOW CONFIDENCE PATH: Direct to human review (< 0.60)
-            if confidence_level.value == "low":
+            # HIGH CONFIDENCE PATH: Direct routing via rules (> 0.85)
+            if confidence_level.value == "high":
                 logger.info(
-                    f"Ticket {ticket.id}: Low confidence ({ml_prediction.combined_confidence:.2f}), "
-                    f"sending to human review directly"
+                    f"Ticket {ticket.id}: High confidence ({ml_prediction.combined_confidence:.2f}), "
+                    f"using direct routing rules"
                 )
 
-                # Get general team group ID from database
-                team_repo = TeamRepository(db)
-                general_team = await team_repo.get_by_name("General Inquiries")
-                general_group_id = general_team.zendesk_group_id if general_team else "general-group-001"
-
-                # Create routing decision for human review path
-                routing_decision = await routing_repo.create(
-                    ticket_id=ticket.id,
-                    prediction_id=prediction_id,
-                    routing_path=RoutingPath.HUMAN_REVIEW,
-                    assigned_team="human_review",
-                    assigned_group_id=general_group_id,
-                    zendesk_priority="normal",
-                    topic_final=ml_prediction.topic,
-                    urgency_final=ml_prediction.urgency,
-                    confidence_final=ml_prediction.combined_confidence,
-                    reason="Low confidence classification - requires human review",
-                    rule_applied=None,
-                )
-
-                # Save routing decision ID immediately
-                routing_decision_id = routing_decision.id
-
-                # Check if review already exists for this ticket
-                existing_review = await review_repo.get_pending_by_ticket(ticket.id)
-
-                if not existing_review:
-                    # Create human review record only if one doesn't exist
-                    await review_repo.create(
-                        ticket_id=ticket.id,
-                        routing_decision_id=routing_decision_id,
-                        reason_for_review=f"Low confidence prediction ({ml_prediction.combined_confidence:.2f})",
-                        ml_topic=ml_prediction.topic,
-                        ml_urgency=ml_prediction.urgency,
-                        ml_confidence=ml_prediction.combined_confidence,
-                        agent_recommendation={
-                            "ml_topic": ml_prediction.topic,
-                            "ml_urgency": ml_prediction.urgency,
-                        },
-                    )
-                    logger.info(f"Created human review for {ticket.id} (low confidence: {ml_prediction.combined_confidence:.2f})")
-                else:
-                    logger.info(f"Review already exists for {ticket.id}, skipping duplicate creation")
-
-                await ticket_repo.update_status(ticket.id, TicketStatus.HUMAN_REVIEW)
-                logger.info(f"Sent {ticket.id} to human review (low confidence: {ml_prediction.combined_confidence:.2f})")
-
-            # HIGH/MEDIUM CONFIDENCE PATH: Use routing rules
-            else:
+                # Use routing rules for high confidence
                 routing_decision_dict = await routing_engine.route(
                     topic=ml_prediction.topic,
                     urgency=ml_prediction.urgency,
                     confidence=ml_prediction.combined_confidence,
                 )
 
-                routing_path = RoutingPath.HIGH_CONFIDENCE if confidence_level.value == "high" else RoutingPath.AGENT_WORKFLOW
-
                 routing_decision = await routing_repo.create(
                     ticket_id=ticket.id,
                     prediction_id=prediction_id,
-                    routing_path=routing_path,
+                    routing_path=RoutingPath.HIGH_CONFIDENCE,
                     assigned_team=routing_decision_dict["assigned_team"],
                     assigned_group_id=routing_decision_dict["assigned_group_id"],
                     zendesk_priority=routing_decision_dict["zendesk_priority"],
@@ -231,104 +181,223 @@ class TicketProcessor:
                 routing_decision_id = routing_decision.id
                 assigned_team = routing_decision.assigned_team
 
-                # Run agent workflow for MEDIUM confidence (6-agent orchestration)
-                if confidence_level.value == "medium":
-                    import time
-                    start_time = time.time()
-
-                    try:
-                        # Create orchestrator with DB session
-                        orchestrator = AgentOrchestrator(self.llm_provider, db)
-
-                        # Prepare initial state for agent workflow
-                        agent_state: AgentState = {
-                            "ticket_id": str(ticket.id),
-                            "ticket_subject": ticket.subject,
-                            "ticket_description": ticket.description,
-                            "ticket_requester_email": ticket.requester_email,
-                            "ticket_channel": ticket.channel or "unknown",
-                            "ml_topic": ml_prediction.topic,
-                            "ml_urgency": ml_prediction.urgency,
-                            "ml_topic_confidence": ml_prediction.topic_confidence,
-                            "ml_urgency_confidence": ml_prediction.urgency_confidence,
-                            "ml_combined_confidence": ml_prediction.combined_confidence,
-                            "confidence_level": confidence_level.value,
-                            "ticket_analysis": None,
-                            "topic_analysis": None,
-                            "urgency_analysis": None,
-                            "policy_context": None,
-                            "routing_proposal": None,
-                            "validation_result": None,
-                            "final_topic": None,
-                            "final_urgency": None,
-                            "final_team": None,
-                            "final_group_id": None,
-                            "final_priority": None,
-                            "final_confidence": None,
-                            "final_reason": None,
-                            "needs_human_review": False,
-                            "human_review_reason": None,
-                            "agent_trace": [],
-                            "errors": [],
-                            "llm_tokens_total": 0,
-                            "llm_cost_total_usd": 0.0,
-                        }
-
-                        # Run 6-agent workflow
-                        agent_state = await orchestrator.run_workflow(agent_state)
-
-                        duration_ms = int((time.time() - start_time) * 1000)
-
-                        # Record agent run with actual results
-                        agent_run = AgentRun(
-                            id=uuid4(),
-                            ticket_id=ticket.id,
-                            agent_name="AgentOrchestrator",
-                            input_state=agent_state,
-                            output_state={
-                                "final_topic": agent_state.get("final_topic") or ml_prediction.topic,
-                                "final_urgency": agent_state.get("final_urgency") or ml_prediction.urgency,
-                                "final_team": agent_state.get("final_team") or assigned_team,
-                                "needs_human_review": agent_state.get("needs_human_review", False),
-                                "human_review_reason": agent_state.get("human_review_reason"),
-                                "agents_executed": len(agent_state.get("agent_trace", [])),
-                                "errors_count": len(agent_state.get("errors", [])),
-                            },
-                            llm_tokens_used=agent_state.get("llm_tokens_total", 0),
-                            llm_cost_usd=agent_state.get("llm_cost_total_usd", 0.0),
-                            duration_ms=duration_ms,
-                        )
-                        db.add(agent_run)
-
-                        logger.info(
-                            f"[AGENT WORKFLOW] Completed for {ticket.id}: "
-                            f"agents={len(agent_state.get('agent_trace', []))}, "
-                            f"tokens={agent_state.get('llm_tokens_total', 0)}, "
-                            f"cost=${agent_state.get('llm_cost_total_usd', 0):.4f}, "
-                            f"duration={duration_ms}ms"
-                        )
-
-                    except Exception as e:
-                        logger.error(f"[AGENT WORKFLOW ERROR] Failed for {ticket.id}: {e}")
-                        # Fall back to routing decision if agent workflow fails
-                        agent_run = AgentRun(
-                            id=uuid4(),
-                            ticket_id=ticket.id,
-                            agent_name="AgentOrchestrator",
-                            input_state={"error": str(e)},
-                            output_state={},
-                            error=str(e),
-                            duration_ms=int((time.time() - start_time) * 1000),
-                        )
-                        db.add(agent_run)
-
                 # Update Zendesk and mark as routed
                 await self._update_zendesk(db, ticket, routing_decision)
                 await ticket_repo.update_status(ticket.id, TicketStatus.ROUTED)
                 logger.info(
-                    f"Routed {ticket.id} ({confidence_level.value} confidence: {ml_prediction.combined_confidence:.2f}) "
+                    f"Routed {ticket.id} (high confidence: {ml_prediction.combined_confidence:.2f}) "
                     f"to {assigned_team}"
                 )
+
+            # LOW/MEDIUM CONFIDENCE PATH: Run 6-agent LLM workflow
+            else:
+                logger.info(
+                    f"Ticket {ticket.id}: Low/Medium confidence ({ml_prediction.combined_confidence:.2f}), "
+                    f"running 6-agent LLM workflow"
+                )
+
+                import time
+                start_time = time.time()
+                needs_human_review = False
+                human_review_reason = None
+                agent_state = None
+
+                try:
+                    # Create orchestrator with DB session
+                    orchestrator = AgentOrchestrator(self.llm_provider, db)
+
+                    # Prepare initial state for agent workflow
+                    agent_state: AgentState = {
+                        "ticket_id": str(ticket.id),
+                        "ticket_subject": ticket.subject,
+                        "ticket_description": ticket.description,
+                        "ticket_requester_email": ticket.requester_email,
+                        "ticket_channel": ticket.channel or "unknown",
+                        "ml_topic": ml_prediction.topic,
+                        "ml_urgency": ml_prediction.urgency,
+                        "ml_topic_confidence": ml_prediction.topic_confidence,
+                        "ml_urgency_confidence": ml_prediction.urgency_confidence,
+                        "ml_combined_confidence": ml_prediction.combined_confidence,
+                        "confidence_level": confidence_level.value,
+                        "ticket_analysis": None,
+                        "topic_analysis": None,
+                        "urgency_analysis": None,
+                        "policy_context": None,
+                        "routing_proposal": None,
+                        "validation_result": None,
+                        "final_topic": None,
+                        "final_urgency": None,
+                        "final_team": None,
+                        "final_group_id": None,
+                        "final_priority": None,
+                        "final_confidence": None,
+                        "final_reason": None,
+                        "needs_human_review": False,
+                        "human_review_reason": None,
+                        "agent_trace": [],
+                        "errors": [],
+                        "llm_tokens_total": 0,
+                        "llm_cost_total_usd": 0.0,
+                    }
+
+                    # Run 6-agent workflow
+                    agent_state = await orchestrator.run_workflow(agent_state)
+
+                    # Extract agent decision
+                    needs_human_review = agent_state.get("needs_human_review", False)
+                    human_review_reason = agent_state.get("human_review_reason")
+
+                    duration_ms = int((time.time() - start_time) * 1000)
+
+                    # Record agent run with actual results
+                    agent_run = AgentRun(
+                        id=uuid4(),
+                        ticket_id=ticket.id,
+                        agent_name="AgentOrchestrator",
+                        input_state=agent_state,
+                        output_state={
+                            "final_topic": agent_state.get("final_topic") or ml_prediction.topic,
+                            "final_urgency": agent_state.get("final_urgency") or ml_prediction.urgency,
+                            "final_team": agent_state.get("final_team"),
+                            "needs_human_review": needs_human_review,
+                            "human_review_reason": human_review_reason,
+                            "agents_executed": len(agent_state.get("agent_trace", [])),
+                            "errors_count": len(agent_state.get("errors", [])),
+                        },
+                        llm_tokens_used=agent_state.get("llm_tokens_total", 0),
+                        llm_cost_usd=agent_state.get("llm_cost_total_usd", 0.0),
+                        duration_ms=duration_ms,
+                    )
+                    db.add(agent_run)
+
+                    logger.info(
+                        f"[AGENT WORKFLOW] Completed for {ticket.id}: "
+                        f"agents={len(agent_state.get('agent_trace', []))}, "
+                        f"tokens={agent_state.get('llm_tokens_total', 0)}, "
+                        f"cost=${agent_state.get('llm_cost_total_usd', 0):.4f}, "
+                        f"duration={duration_ms}ms, "
+                        f"needs_human_review={needs_human_review}"
+                    )
+
+                except Exception as e:
+                    logger.error(f"[AGENT WORKFLOW ERROR] Failed for {ticket.id}: {e}")
+                    duration_ms = int((time.time() - start_time) * 1000)
+                    needs_human_review = True
+                    human_review_reason = f"Agent workflow error: {str(e)[:100]}"
+
+                    # Record agent run error
+                    agent_run = AgentRun(
+                        id=uuid4(),
+                        ticket_id=ticket.id,
+                        agent_name="AgentOrchestrator",
+                        input_state={},
+                        output_state={},
+                        error=str(e),
+                        duration_ms=duration_ms,
+                    )
+                    db.add(agent_run)
+
+                # Now handle the agent decision
+                if needs_human_review:
+                    # Agents decided this needs human review
+                    logger.info(
+                        f"Ticket {ticket.id}: Agents recommend human review - {human_review_reason}"
+                    )
+
+                    # Get general team group ID from database
+                    team_repo = TeamRepository(db)
+                    general_team = await team_repo.get_by_name("General Inquiries")
+                    general_group_id = general_team.zendesk_group_id if general_team else "general-group-001"
+
+                    # Create routing decision for human review path
+                    routing_decision = await routing_repo.create(
+                        ticket_id=ticket.id,
+                        prediction_id=prediction_id,
+                        routing_path=RoutingPath.HUMAN_REVIEW,
+                        assigned_team="human_review",
+                        assigned_group_id=general_group_id,
+                        zendesk_priority="normal",
+                        topic_final=agent_state.get("final_topic") or ml_prediction.topic if agent_state else ml_prediction.topic,
+                        urgency_final=agent_state.get("final_urgency") or ml_prediction.urgency if agent_state else ml_prediction.urgency,
+                        confidence_final=ml_prediction.combined_confidence,
+                        reason=human_review_reason or "Agents recommend human review",
+                        rule_applied=None,
+                    )
+
+                    # Check if review already exists for this ticket
+                    existing_review = await review_repo.get_pending_by_ticket(ticket.id)
+
+                    if not existing_review:
+                        # Create human review record
+                        await review_repo.create(
+                            ticket_id=ticket.id,
+                            routing_decision_id=routing_decision.id,
+                            reason_for_review=human_review_reason or "Agent recommendation",
+                            ml_topic=ml_prediction.topic,
+                            ml_urgency=ml_prediction.urgency,
+                            ml_confidence=ml_prediction.combined_confidence,
+                            agent_recommendation={
+                                "final_topic": agent_state.get("final_topic") if agent_state else None,
+                                "final_urgency": agent_state.get("final_urgency") if agent_state else None,
+                                "final_team": agent_state.get("final_team") if agent_state else None,
+                                "reason": human_review_reason,
+                            },
+                        )
+                        logger.info(f"Created human review for {ticket.id} (agent recommendation)")
+                    else:
+                        logger.info(f"Review already exists for {ticket.id}, skipping duplicate creation")
+
+                    await ticket_repo.update_status(ticket.id, TicketStatus.HUMAN_REVIEW)
+                    logger.info(f"Sent {ticket.id} to human review based on agent decision")
+
+                else:
+                    # Agents are confident - route the ticket
+                    final_team = agent_state.get("final_team") if agent_state else None
+
+                    # If agents didn't provide team, use routing rules
+                    if not final_team:
+                        routing_decision_dict = await routing_engine.route(
+                            topic=agent_state.get("final_topic") or ml_prediction.topic if agent_state else ml_prediction.topic,
+                            urgency=agent_state.get("final_urgency") or ml_prediction.urgency if agent_state else ml_prediction.urgency,
+                            confidence=ml_prediction.combined_confidence,
+                        )
+                        final_team = routing_decision_dict["assigned_team"]
+                        final_group_id = routing_decision_dict["assigned_group_id"]
+                        zendesk_priority = routing_decision_dict["zendesk_priority"]
+                        reason = routing_decision_dict["reason"]
+                    else:
+                        # Use agent's team assignment
+                        routing_decision_dict = await routing_engine.route(
+                            topic=agent_state.get("final_topic") or ml_prediction.topic,
+                            urgency=agent_state.get("final_urgency") or ml_prediction.urgency,
+                            confidence=ml_prediction.combined_confidence,
+                        )
+                        final_group_id = routing_decision_dict["assigned_group_id"]
+                        zendesk_priority = routing_decision_dict["zendesk_priority"]
+                        reason = f"Agent routing: {agent_state.get('final_reason', 'LLM analysis')}"
+
+                    # Create routing decision
+                    routing_decision = await routing_repo.create(
+                        ticket_id=ticket.id,
+                        prediction_id=prediction_id,
+                        routing_path=RoutingPath.AGENT_WORKFLOW,
+                        assigned_team=final_team,
+                        assigned_group_id=final_group_id,
+                        zendesk_priority=zendesk_priority,
+                        topic_final=agent_state.get("final_topic") or ml_prediction.topic if agent_state else ml_prediction.topic,
+                        urgency_final=agent_state.get("final_urgency") or ml_prediction.urgency if agent_state else ml_prediction.urgency,
+                        confidence_final=ml_prediction.combined_confidence,
+                        reason=reason,
+                        rule_applied=None,
+                    )
+
+                    # Update Zendesk and mark as routed
+                    await self._update_zendesk(db, ticket, routing_decision)
+                    await ticket_repo.update_status(ticket.id, TicketStatus.ROUTED)
+                    logger.info(
+                        f"Routed {ticket.id} ({confidence_level.value} confidence: {ml_prediction.combined_confidence:.2f}) "
+                        f"to {final_team} (via agent workflow)"
+                    )
 
             # Mark processing complete
             ticket.processing_completed_at = datetime.utcnow()
