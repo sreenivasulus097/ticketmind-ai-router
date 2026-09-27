@@ -52,19 +52,30 @@ class TicketProcessor:
         # Initialize LLM provider for agent workflow - MUST USE REAL LLM
         logger.info(f"LLM Provider Setting: {settings.llm_provider}")
         logger.info(f"OpenAI API Key Present: {bool(settings.openai_api_key)}")
+        logger.info(f"LLM API Key Present: {bool(settings.llm_api_key)}")
 
         # Try to use OpenAI first
         openai_initialized = False
         try:
+            import os
             from providers.llm.openai import OpenAIProvider
-            if settings.openai_api_key:
+
+            # Check for API key in either openai_api_key or llm_api_key
+            api_key = settings.openai_api_key or settings.llm_api_key
+
+            if api_key:
+                # Set the API key in environment for OpenAI client
+                os.environ['OPENAI_API_KEY'] = api_key
+                logger.info("✅ API key configured from settings")
+
                 self.llm_provider = OpenAIProvider()
                 openai_initialized = True
                 logger.info("✅ Successfully initialized OpenAI LLM provider")
+                logger.info(f"   Model: {settings.openai_model}")
             else:
-                logger.error("❌ OPENAI_API_KEY not set - agent workflow will NOT function properly")
-                logger.error("   Set OPENAI_API_KEY environment variable or openai_api_key in settings")
-                raise ValueError("OPENAI_API_KEY not configured")
+                logger.error("❌ No LLM API key found")
+                logger.error("   Set OPENAI_API_KEY or LLM_API_KEY environment variable")
+                raise ValueError("LLM API key not configured")
         except ImportError as e:
             logger.error(f"❌ OpenAI package not installed: {e}")
             logger.error("   Install with: pip install openai")
