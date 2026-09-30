@@ -123,16 +123,24 @@ class ZendeskProvider(BaseTicketingProvider):
         Assign ticket to group with priority in Zendesk.
 
         IMPORTANT:
-        - group_id is converted to INTEGER
+        - group_id must be numeric (string or int)
         - priority must be one of: low, normal, high, urgent
         - ticket_id is the Zendesk ticket ID
         """
         try:
             url = f"{self.base_url}/tickets/{ticket_id}.json"
 
+            numeric_group_id = self._parse_group_id(group_id)
+            if numeric_group_id is None:
+                logger.error(
+                    f"[ZENDESK] ❌ Invalid group_id format '{group_id}'. "
+                    f"Expected numeric ID, got: {type(group_id).__name__}"
+                )
+                return False
+
             payload = {
                 "ticket": {
-                    "group_id": int(group_id),
+                    "group_id": numeric_group_id,
                     "priority": priority,
                     "status": "open",
                     "tags": ["auto-routed", "ai-classified"]
@@ -140,7 +148,7 @@ class ZendeskProvider(BaseTicketingProvider):
             }
 
             logger.info(
-                f"[ZENDESK] Assigning ticket {ticket_id} to group {group_id} "
+                f"[ZENDESK] Assigning ticket {ticket_id} to group {numeric_group_id} "
                 f"with priority {priority}"
             )
 
@@ -155,7 +163,7 @@ class ZendeskProvider(BaseTicketingProvider):
 
                 if response.status_code == 200:
                     logger.info(
-                        f"[ZENDESK] ✅ Ticket {ticket_id} assigned to group {group_id}"
+                        f"[ZENDESK] ✅ Ticket {ticket_id} assigned to group {numeric_group_id}"
                     )
                     return True
                 else:
@@ -170,6 +178,18 @@ class ZendeskProvider(BaseTicketingProvider):
                 f"[ZENDESK] ❌ Exception assigning ticket {ticket_id}: {str(e)}"
             )
             return False
+
+    def _parse_group_id(self, group_id) -> Optional[int]:
+        """Parse group_id to ensure it's numeric. Handle string/int representations."""
+        try:
+            if isinstance(group_id, int):
+                return group_id if group_id > 0 else None
+            if isinstance(group_id, str):
+                parsed = int(group_id)
+                return parsed if parsed > 0 else None
+            return None
+        except (ValueError, TypeError):
+            return None
 
     async def add_comment(
         self,

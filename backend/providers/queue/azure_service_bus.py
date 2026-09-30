@@ -115,7 +115,11 @@ class AzureServiceBusProvider(BaseQueueProvider):
                 logger.warning(f"Cannot complete message {message_id}: no message object provided")
                 return False
 
-            await message_obj.complete()
+            client = ServiceBusClient.from_connection_string(self.connection_string)
+            with client:
+                receiver = client.get_queue_receiver(queue_name=self.queue_name)
+                with receiver:
+                    receiver.complete_message(message_obj)
             logger.info(f"Message completed: {message_id}")
             return True
 
@@ -135,7 +139,11 @@ class AzureServiceBusProvider(BaseQueueProvider):
                 logger.warning(f"Cannot dead letter message {message_id}: no message object provided")
                 return False
 
-            await message_obj.dead_letter(reason=reason)
+            client = ServiceBusClient.from_connection_string(self.connection_string)
+            with client:
+                receiver = client.get_queue_receiver(queue_name=self.queue_name)
+                with receiver:
+                    receiver.dead_letter_message(message_obj, reason=reason)
             logger.warning(f"Message dead lettered: {message_id}, reason: {reason}")
             return True
 

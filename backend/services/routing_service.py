@@ -13,6 +13,21 @@ class RoutingRuleEngine:
     def __init__(self, db: AsyncSession):
         self.db = db
         self.rules_cache = None
+        from config.settings import settings
+        self.settings = settings
+
+        # Map team names to Zendesk numeric group IDs
+        self.team_group_id_map = {
+            "Fraud Team": settings.zendesk_fraud_group_id or 0,
+            "Technical Support": settings.zendesk_technical_group_id or 0,
+            "Billing Team": settings.zendesk_billing_group_id or 0,
+            "Account Management": settings.zendesk_account_group_id or 0,
+            "General Inquiries": settings.zendesk_general_group_id or 0,
+        }
+
+    def get_numeric_group_id(self, team_name: str) -> int:
+        """Get numeric Zendesk group ID for a team, from settings if available"""
+        return self.team_group_id_map.get(team_name, 0)
 
     async def load_rules(self) -> None:
         """Load routing rules from database"""
@@ -51,9 +66,14 @@ class RoutingRuleEngine:
 
         if matched_rule:
             logger.info(f"Routing matched rule: {matched_rule.name} for topic={topic}, urgency={urgency}")
+            # Use numeric group ID from settings if available
+            group_id = self.get_numeric_group_id(matched_rule.assigned_team)
+            if group_id == 0:
+                # Fallback to database value if settings not configured
+                group_id = matched_rule.assigned_group_id
             return {
                 "assigned_team": matched_rule.assigned_team,
-                "assigned_group_id": matched_rule.assigned_group_id,
+                "assigned_group_id": group_id,
                 "zendesk_priority": matched_rule.zendesk_priority,
                 "rule_applied": matched_rule.name,
                 "reason": f"Matched rule '{matched_rule.name}' for {topic}/{urgency}",
@@ -61,9 +81,12 @@ class RoutingRuleEngine:
 
         # Ultimate fallback - should not reach here
         logger.warning(f"No routing rule found for {topic}/{urgency}, using fallback")
-        team_repo = TeamRepository(self.db)
-        general_team = await team_repo.get_by_name("General Inquiries")
-        general_group_id = general_team.zendesk_group_id if general_team else "general-group-001"
+        general_group_id = self.get_numeric_group_id("General Inquiries")
+        if general_group_id == 0:
+            # Only use database value as last resort
+            team_repo = TeamRepository(self.db)
+            general_team = await team_repo.get_by_name("General Inquiries")
+            general_group_id = general_team.zendesk_group_id if general_team else 0
 
         return {
             "assigned_team": "General Inquiries",
@@ -80,21 +103,24 @@ class RoutingRuleEngine:
             logger.info("Routing rules already exist, skipping seed")
             return
 
-        # Create default teams if they don't exist
-        team_repo = TeamRepository(self.db)
+        # Map teams to their Zendesk numeric group IDs from settings
+        from config.settings import settings
+
         teams_to_create = [
-            ("Fraud Team", "fraud-group-001", "Handles fraud-related tickets"),
-            ("Technical Support", "technical-group-001", "Handles technical support tickets"),
-            ("Billing Team", "billing-group-001", "Handles billing and payment issues"),
-            ("Account Management", "account-group-001", "Handles account management requests"),
-            ("General Inquiries", "general-group-001", "Handles general inquiries"),
+            ("Fraud Team", settings.zendesk_fraud_group_id or "0", "Handles fraud-related tickets"),
+            ("Technical Support", settings.zendesk_technical_group_id or "0", "Handles technical support tickets"),
+            ("Billing Team", settings.zendesk_billing_group_id or "0", "Handles billing and payment issues"),
+            ("Account Management", settings.zendesk_account_group_id or "0", "Handles account management requests"),
+            ("General Inquiries", settings.zendesk_general_group_id or "0", "Handles general inquiries"),
         ]
 
+        # Create default teams if they don't exist
+        team_repo = TeamRepository(self.db)
         teams = {}
         for team_name, group_id, desc in teams_to_create:
             existing_team = await team_repo.get_by_name(team_name)
             if not existing_team:
-                team = await team_repo.create(team_name, group_id, desc)
+                team = await team_repo.create(team_name, str(group_id), desc)
                 teams[team_name] = team
             else:
                 teams[team_name] = existing_team

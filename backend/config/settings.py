@@ -15,11 +15,13 @@ class Settings(BaseSettings):
     zendesk_email: str = ""
     zendesk_api_token: str = ""
     zendesk_webhook_secret: str = ""
-    zendesk_billing_group_id: str = ""
-    zendesk_technical_group_id: str = ""
-    zendesk_account_group_id: str = ""
-    zendesk_fraud_group_id: str = ""
-    zendesk_general_group_id: str = ""
+    # Zendesk group IDs (must be numeric - from https://subdomain.zendesk.com/agent/admin/groups)
+    # If string values are provided in .env, they will be converted to int
+    zendesk_fraud_group_id: int = 0
+    zendesk_technical_group_id: int = 0
+    zendesk_billing_group_id: int = 0
+    zendesk_account_group_id: int = 0
+    zendesk_general_group_id: int = 0
 
     # LLM
     llm_provider: str = "mock"  # mock | openai | anthropic
