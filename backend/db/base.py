@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, DateTime, Integer, Float, Boolean, UUID, ForeignKey, JSON, Enum as SQLEnum, Index, text
+from sqlalchemy import Column, String, Text, DateTime, Integer, Float, Boolean, UUID, ForeignKey, JSON, Enum as SQLEnum, Index, text, BigInteger
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship
 import uuid
@@ -65,7 +65,7 @@ class RoutingDecision(Base):
     prediction_id = Column(UUID(as_uuid=True), ForeignKey("ticket_predictions.id"), nullable=True)
     routing_path = Column(String, nullable=False)
     assigned_team = Column(String, nullable=False)
-    assigned_group_id = Column(Integer, nullable=False)
+    assigned_group_id = Column(BigInteger, nullable=False)
     zendesk_priority = Column(String, nullable=False)
     topic_final = Column(String, nullable=False)
     urgency_final = Column(String, nullable=False)
@@ -135,7 +135,7 @@ class Team(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name = Column(String, unique=True, nullable=False, index=True)
-    zendesk_group_id = Column(Integer, nullable=False, unique=True)
+    zendesk_group_id = Column(BigInteger, nullable=False, unique=True)
     description = Column(Text, nullable=True)
     is_active = Column(Boolean, default=True, index=True)
     created_at = Column(DateTime, default=datetime.utcnow)

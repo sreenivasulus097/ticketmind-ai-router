@@ -21,16 +21,16 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """Convert group IDs from String to Integer"""
+    """Convert group IDs from String to BigInteger (64-bit)"""
 
-    # For routing_decisions table: add new integer column, migrate data, drop old column
-    # Step 1: Add temporary integer column
-    op.add_column('routing_decisions', sa.Column('assigned_group_id_new', sa.Integer(), nullable=True))
+    # For routing_decisions table: add new bigint column, migrate data, drop old column
+    # Step 1: Add temporary bigint column
+    op.add_column('routing_decisions', sa.Column('assigned_group_id_new', sa.BigInteger(), nullable=True))
 
-    # Step 2: Convert and migrate data from string to integer
+    # Step 2: Convert and migrate data from string to bigint
     op.execute(text("""
         UPDATE routing_decisions
-        SET assigned_group_id_new = CAST(assigned_group_id AS INTEGER)
+        SET assigned_group_id_new = CAST(assigned_group_id AS BIGINT)
         WHERE assigned_group_id ~ '^[0-9]+$'
     """))
 
@@ -46,14 +46,14 @@ def upgrade() -> None:
     op.alter_column('routing_decisions', 'assigned_group_id_new',
                     new_column_name='assigned_group_id', nullable=False)
 
-    # For teams table: add new integer column, migrate data, drop old column
-    # Step 1: Add temporary integer column
-    op.add_column('teams', sa.Column('zendesk_group_id_new', sa.Integer(), nullable=True))
+    # For teams table: add new bigint column, migrate data, drop old column
+    # Step 1: Add temporary bigint column
+    op.add_column('teams', sa.Column('zendesk_group_id_new', sa.BigInteger(), nullable=True))
 
-    # Step 2: Convert and migrate data from string to integer
+    # Step 2: Convert and migrate data from string to bigint
     op.execute(text("""
         UPDATE teams
-        SET zendesk_group_id_new = CAST(zendesk_group_id AS INTEGER)
+        SET zendesk_group_id_new = CAST(zendesk_group_id AS BIGINT)
         WHERE zendesk_group_id ~ '^[0-9]+$'
     """))
 

@@ -183,6 +183,7 @@ class ZendeskProvider(BaseTicketingProvider):
         """Parse group_id to ensure it's numeric. Handle string/int representations."""
         try:
             if isinstance(group_id, int):
+                # Handle both 32-bit and 64-bit integers
                 return group_id if group_id > 0 else None
             if isinstance(group_id, str):
                 parsed = int(group_id)
