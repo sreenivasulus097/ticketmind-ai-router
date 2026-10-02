@@ -11,7 +11,7 @@ export function Sidebar() {
   useEffect(() => {
     const fetchPendingReviews = async () => {
       try {
-        const response = await api.get('/dashboard/overview')
+        const response = await api.get('/api/v1/dashboard/overview')
         const count = response.data.human_review_pending || 0
         setPendingReviewCount(count)
       } catch (error) {
