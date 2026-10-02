@@ -12,8 +12,11 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 # Set environment variable so settings can load .env
+# .env is in the backend folder, not project root
 from dotenv import load_dotenv
-load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), '.env'))
+backend_dir = os.path.dirname(os.path.dirname(__file__))  # alembic/.. = backend/
+env_path = os.path.join(backend_dir, '.env')
+load_dotenv(env_path)
 
 from db.base import Base
 from config.settings import settings
