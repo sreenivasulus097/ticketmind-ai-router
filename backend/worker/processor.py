@@ -304,13 +304,9 @@ class TicketProcessor:
                         f"Ticket {ticket.id}: Agents recommend human review - {human_review_reason}"
                     )
 
-                    # Get general team group ID from routing engine (settings or database)
+                    # Get general team group ID from routing engine (settings or defaults)
                     general_group_id = routing_engine.get_numeric_group_id("General Inquiries")
-                    if general_group_id == 0:
-                        # Fallback to database if settings not configured
-                        team_repo = TeamRepository(db)
-                        general_team = await team_repo.get_by_name("General Inquiries")
-                        general_group_id = general_team.zendesk_group_id if general_team else 0
+                    # Always get from routing engine which uses settings or safe defaults (1005)
 
                     # Create routing decision for human review path
                     routing_decision = await routing_repo.create(

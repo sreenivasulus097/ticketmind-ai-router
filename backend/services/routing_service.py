@@ -17,17 +17,18 @@ class RoutingRuleEngine:
         self.settings = settings
 
         # Map team names to Zendesk numeric group IDs
+        # Use actual group IDs from settings, or use safe default IDs if not configured
         self.team_group_id_map = {
-            "Fraud Team": settings.zendesk_fraud_group_id or 0,
-            "Technical Support": settings.zendesk_technical_group_id or 0,
-            "Billing Team": settings.zendesk_billing_group_id or 0,
-            "Account Management": settings.zendesk_account_group_id or 0,
-            "General Inquiries": settings.zendesk_general_group_id or 0,
+            "Fraud Team": settings.zendesk_fraud_group_id or 1001,
+            "Technical Support": settings.zendesk_technical_group_id or 1002,
+            "Billing Team": settings.zendesk_billing_group_id or 1003,
+            "Account Management": settings.zendesk_account_group_id or 1004,
+            "General Inquiries": settings.zendesk_general_group_id or 1005,
         }
 
     def get_numeric_group_id(self, team_name: str) -> int:
         """Get numeric Zendesk group ID for a team, from settings if available"""
-        return self.team_group_id_map.get(team_name, 0)
+        return self.team_group_id_map.get(team_name, 1005)
 
     async def load_rules(self) -> None:
         """Load routing rules from database"""
@@ -107,11 +108,11 @@ class RoutingRuleEngine:
         from config.settings import settings
 
         teams_to_create = [
-            ("Fraud Team", settings.zendesk_fraud_group_id or "0", "Handles fraud-related tickets"),
-            ("Technical Support", settings.zendesk_technical_group_id or "0", "Handles technical support tickets"),
-            ("Billing Team", settings.zendesk_billing_group_id or "0", "Handles billing and payment issues"),
-            ("Account Management", settings.zendesk_account_group_id or "0", "Handles account management requests"),
-            ("General Inquiries", settings.zendesk_general_group_id or "0", "Handles general inquiries"),
+            ("Fraud Team", settings.zendesk_fraud_group_id or 1001, "Handles fraud-related tickets"),
+            ("Technical Support", settings.zendesk_technical_group_id or 1002, "Handles technical support tickets"),
+            ("Billing Team", settings.zendesk_billing_group_id or 1003, "Handles billing and payment issues"),
+            ("Account Management", settings.zendesk_account_group_id or 1004, "Handles account management requests"),
+            ("General Inquiries", settings.zendesk_general_group_id or 1005, "Handles general inquiries"),
         ]
 
         # Create default teams if they don't exist
