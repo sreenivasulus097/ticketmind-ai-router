@@ -150,7 +150,7 @@ class RoutingRule(Base):
     topic = Column(String, nullable=False)
     urgency = Column(String, nullable=True)
     assigned_team = Column(String, nullable=False)
-    assigned_group_id = Column(String, nullable=False)
+    assigned_group_id = Column(BigInteger, nullable=False)
     zendesk_priority = Column(String, nullable=False)
     priority_order = Column(Integer, nullable=False, index=True)
     is_active = Column(Boolean, default=True, index=True)
